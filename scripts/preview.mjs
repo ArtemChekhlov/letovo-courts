@@ -1,0 +1,25 @@
+import { createServer } from 'node:http';
+import { readFile } from 'node:fs/promises';
+
+const root = new URL('../public/', import.meta.url);
+const port = Number(process.env.PORT || process.argv[2] || 4178);
+const known = new Map([
+  ['/', ['index.html', 'text/html']],
+  ['/index.html', ['index.html', 'text/html']],
+  ['/style.css', ['style.css', 'text/css']],
+  ...['app', 'domain', 'demo', 'campus'].map((name) => [`/${name}.mjs`, [`${name}.mjs`, 'text/javascript']]),
+]);
+
+createServer(async (req, res) => {
+  const path = new URL(req.url, 'http://127.0.0.1').pathname;
+  const entry = known.get(path);
+  if (!entry) { res.writeHead(404).end(); return; }
+  try {
+    const [filename, type] = entry;
+    const body = await readFile(new URL(filename, root));
+    res.writeHead(200, { 'Content-Type': `${type}; charset=utf-8`, 'Cache-Control': 'no-cache' });
+    res.end(req.method === 'HEAD' ? null : body);
+  } catch {
+    res.writeHead(404).end();
+  }
+}).listen(port, '127.0.0.1', () => console.log(`Local: http://127.0.0.1:${port}`));
