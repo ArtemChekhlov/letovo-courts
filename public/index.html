@@ -14,7 +14,7 @@
   <script src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body>
-  <header class="top-bar">
+  <header class="top-bar" data-sheet-background>
     <div class="top-inner">
       <button class="brand plain" type="button" data-tab="map" aria-label="На поле — карта">
         <span class="brand-mark" aria-hidden="true"><i></i></span><span>на поле<span class="brand-period">.</span><small>ЛЕТОВО</small></span>
@@ -34,23 +34,25 @@
   <main class="page">
     <div id="error-bar" class="error-bar" role="alert" hidden></div>
     <section id="view-map" aria-labelledby="map-title">
-      <div class="page-heading">
+      <div class="page-heading" data-sheet-background>
         <div><div class="eyebrow"><span></span> СПОРТИВНЫЕ ПЛОЩАДКИ</div><h1 id="map-title">Где играем<span>?</span></h1></div>
         <div class="map-count"><span class="icon" aria-hidden="true">map</span><span><b id="venue-count"></b> на карте</span></div>
       </div>
       <div class="layout">
-        <div class="map-column">
+        <div class="map-column" data-sheet-background>
           <div class="map-card">
             <div class="map-topline"><div class="map-kicker"><span></span> КАМПУС ЛЕТОВО</div><div class="compass" aria-hidden="true"><span class="icon">north</span><b>С</b></div></div>
             <div class="map-pan" id="map-pan">
               <canvas id="campus" width="1000" height="650" aria-label="Рисованная схема кампуса Летово" role="img"></canvas>
+              <div class="map-landmark main-building" aria-hidden="true">Главный корпус</div>
+              <div class="map-landmark river" aria-hidden="true">р. Сосенка</div>
               <div id="pins" class="pins" aria-label="Площадки на карте"></div>
             </div>
-            <div class="map-footer"><span>Схема кампуса</span><span><i></i> Нажми на площадку</span></div>
+            <div class="map-footer"><a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">© OpenStreetMap</a><span><i></i> Нажми на площадку</span></div>
           </div>
           <div class="venue-strip" id="venue-strip" aria-label="Все площадки"></div>
         </div>
-        <button class="drawer-backdrop" data-action="close-schedule" aria-label="Закрыть расписание"></button>
+        <button type="button" class="drawer-backdrop" data-action="close-schedule" tabindex="-1" aria-label="Закрыть расписание"></button>
         <aside class="schedule-card" id="schedule-card" aria-labelledby="schedule-title">
           <div class="drawer-handle" aria-hidden="true"></div>
           <div class="schedule-head">
@@ -66,9 +68,10 @@
             </div>
           </div>
           <div class="date-strip" id="date-strip" aria-label="Выбрать день"></div>
-          <div class="slot-label"><span>Время, МСК</span><span id="slot-count"></span></div>
+          <div class="slot-label"><span>Расписание · МСК</span><span id="slot-count"></span></div>
           <div id="slots" class="slots" aria-live="polite"></div>
           <div class="schedule-key"><span><i class="key-free"></i> Свободно</span><span><i class="key-open"></i> Открыто</span><span><i class="key-friend"></i> Друг</span><span><i class="key-closed"></i> Закрыто</span></div>
+          <button type="button" class="action range-book-cta" id="range-book" data-action="pick-range" disabled><span class="icon" aria-hidden="true">add</span> Забронировать время</button>
         </aside>
       </div>
     </section>
@@ -83,7 +86,7 @@
     </section>
   </main>
 
-  <div class="dock-wrap">
+  <div class="dock-wrap" data-sheet-background>
     <nav class="dock" aria-label="Главное меню">
       <button type="button" data-tab="map" class="dock-button" aria-current="page"><span class="icon" aria-hidden="true">map</span>Карта</button>
       <button type="button" data-tab="mine" class="dock-button"><span class="icon" aria-hidden="true">event_available</span>Мои брони<i id="mine-dot" hidden></i></button>

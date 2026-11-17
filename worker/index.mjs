@@ -1,4 +1,4 @@
-import { handleApi, sendBotMessage, sendReminders } from './api.mjs';
+import { callTelegramBotApi, handleApi, reviewJoinFromBot, sendBotMessage, sendReminders } from './api.mjs';
 
 const types = {
   '.html': 'text/html; charset=utf-8',
@@ -16,11 +16,35 @@ function sameSecret(actual, expected) {
   return difference === 0;
 }
 
-async function telegramWebhook(request, env) {
+async function telegramJoinCallback(callback, env, ctx) {
+  const action = typeof callback.data === 'string' && /^join:([ad]):([0-9a-f-]{36})$/.exec(callback.data);
+  const sender = callback.from?.id;
+  if (!action || typeof callback.id !== 'string' || !Number.isSafeInteger(sender) || sender <= 0) {
+    return new Response(null, { status: 204 });
+  }
+  const [, decision, requestId] = action;
+  const result = await reviewJoinFromBot(env, String(sender), requestId, decision === 'a', ctx);
+  const responses = [callTelegramBotApi(env, 'answerCallbackQuery', {
+    callback_query_id: callback.id,
+    text: result.text,
+    show_alert: !result.ok,
+  })];
+  const message = callback.message;
+  if (result.ok && message?.chat?.type === 'private' && message.chat.id === sender && Number.isInteger(message.message_id)) {
+    responses.push(callTelegramBotApi(env, 'editMessageReplyMarkup', {
+      chat_id: sender, message_id: message.message_id, reply_markup: { inline_keyboard: [] },
+    }));
+  }
+  await Promise.allSettled(responses);
+  return new Response(null, { status: 204 });
+}
+
+async function telegramWebhook(request, env, ctx) {
   if (request.method !== 'POST') return new Response(null, { status: 405, headers: { Allow: 'POST' } });
   const authorized = sameSecret(request.headers.get('X-Telegram-Bot-Api-Secret-Token'), env.TELEGRAM_WEBHOOK_SECRET);
   if (!authorized) return new Response(null, { status: 403 });
   const update = await request.json().catch(() => null);
+  if (update?.callback_query) return telegramJoinCallback(update.callback_query, env, ctx);
   const message = update?.message;
   if (message?.chat?.type !== 'private' || !/^\/start(?:@\w+)?(?:\s|$)/i.test(message.text ?? '')) {
     return new Response(null, { status: 204 });
@@ -57,11 +81,11 @@ function serveAsset(pathname, assets, method) {
 
 export function makeWorker(assets) {
   return {
-    fetch(request, env) {
+    fetch(request, env, ctx) {
       const { pathname } = new URL(request.url);
-      if (pathname === '/api/telegram') return telegramWebhook(request, env);
+      if (pathname === '/api/telegram') return telegramWebhook(request, env, ctx);
       if (pathname === '/api/reminders') return runReminders(request, env);
-      if (pathname.startsWith('/api/')) return handleApi(request, env);
+      if (pathname.startsWith('/api/')) return handleApi(request, env, ctx);
       if (request.method !== 'GET' && request.method !== 'HEAD') {
         return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } });
       }

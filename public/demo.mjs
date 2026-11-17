@@ -1,15 +1,16 @@
-import { HOURS, TEAMS, VENUES, isDateKey, moveDate, slotEndsAt, slotStartsAt, today, weeklyStreak, weekStart } from './domain.mjs';
+import { CLOSE_MINUTE, OPEN_MINUTE, TEAMS, VENUES, isDateKey, moveDate, timeAt, today, weeklyStreak, weekStart } from './domain.mjs';
 
 const STORAGE_KEY = 'letovo-courts-demo-v1';
 const SELF = '100';
+const LEGACY_TEAMS = { lime: 'wolves', sky: 'eagles', amber: 'tigers', lilac: 'leopards' };
 const DEMO_PROFILES = {
-  [SELF]: { id: SELF, name: 'Миша Белов', username: 'demo_misha', team: 'lime' },
-  101: { id: '101', name: 'Лера Волкова', username: 'demo_lera', team: 'sky' },
-  102: { id: '102', name: 'Тимур Ким', username: 'demo_timur', team: 'amber' },
-  103: { id: '103', name: 'Ника Орлова', username: 'demo_nika', team: 'lilac' },
-  104: { id: '104', name: 'Саша Ли', username: 'demo_sasha', team: 'lime' },
-  105: { id: '105', name: 'Гриша Соколов', username: 'demo_grisha', team: 'sky' },
-  106: { id: '106', name: 'Аня Морозова', username: 'demo_anya', team: 'lilac' },
+  [SELF]: { id: SELF, name: 'Миша Белов', username: 'demo_misha', team: 'wolves' },
+  101: { id: '101', name: 'Лера Волкова', username: 'demo_lera', team: 'eagles' },
+  102: { id: '102', name: 'Тимур Ким', username: 'demo_timur', team: 'tigers' },
+  103: { id: '103', name: 'Ника Орлова', username: 'demo_nika', team: 'leopards' },
+  104: { id: '104', name: 'Саша Ли', username: 'demo_sasha', team: 'bears' },
+  105: { id: '105', name: 'Гриша Соколов', username: 'demo_grisha', team: 'eagles' },
+  106: { id: '106', name: 'Аня Морозова', username: 'demo_anya', team: 'leopards' },
 };
 
 let memory = null;
@@ -19,8 +20,8 @@ function nextId(db, prefix) {
   return `${prefix}-${db.sequence}`;
 }
 
-function createBooking(db, venueId, date, hour, visibility, hostId) {
-  const booking = { id: nextId(db, 'booking'), venueId, date, hour, visibility, hostId, requests: [], playedBy: [] };
+function createBooking(db, venueId, date, startMinute, endMinute, visibility, hostId) {
+  const booking = { id: nextId(db, 'booking'), venueId, date, startMinute, endMinute, visibility, hostId, requests: [], playedBy: [] };
   db.bookings.push(booking);
   return booking;
 }
@@ -31,41 +32,42 @@ function createRequest(db, booking, userId, status = 'pending') {
 
 function seedDemo(startDate) {
   const db = {
-    version: 1,
+    version: 2,
     sequence: 0,
     profile: { ...DEMO_PROFILES[SELF], reminders: true },
     friends: { 101: 'accepted', 102: 'accepted', 103: 'incoming', 105: 'outgoing' },
     bookings: [],
   };
   const examples = [
-    ['stadium', 9, 'open', '104', '106'],
-    ['stadium', 12, 'closed', '105'],
-    ['stadium', 11, 'open', '101', '102'],
-    ['tennis-1', 13, 'open', '102', '101'],
-    ['tennis-1', 17, 'closed', '103'],
-    ['tennis-2', 12, 'closed', '102'],
-    ['tennis-2', 16, 'open', '106'],
-    ['multi', 12, 'open', '106', '103'],
-    ['multi', 16, 'open', '101'],
-    ['multi', 20, 'closed', '104'],
+    ['stadium', 555, 600, 'open', '104', '106'],
+    ['stadium', 660, 710, 'open', '101', '102'],
+    ['stadium', 720, 795, 'closed', '105'],
+    ['stadium', 1110, 1155, 'open', '101', '102'],
+    ['tennis-1', 780, 840, 'open', '102', '101'],
+    ['tennis-1', 1020, 1065, 'closed', '103'],
+    ['tennis-2', 720, 765, 'closed', '102'],
+    ['tennis-2', 990, 1050, 'open', '106'],
+    ['multi', 735, 780, 'open', '106', '103'],
+    ['multi', 960, 1020, 'open', '101'],
+    ['multi', 1200, 1245, 'closed', '104'],
   ];
   for (let offset = 0; offset < 5; offset += 1) {
     const date = moveDate(startDate, offset);
-    for (const [venueId, hour, visibility, host, player] of examples) {
-      const adjustedHour = Math.min(hour + (offset % 2), HOURS.at(-1));
-      const booking = createBooking(db, venueId, date, adjustedHour, visibility, host);
+    const shift = (offset % 2) * 15;
+    for (const [venueId, startMinute, endMinute, visibility, host, player] of examples) {
+      const booking = createBooking(db, venueId, date, startMinute + shift, endMinute + shift, visibility, host);
       if (player) createRequest(db, booking, player, 'accepted');
     }
   }
   const tomorrow = moveDate(startDate, 1);
-  const own = createBooking(db, 'multi', tomorrow, 18, 'open', SELF);
-  createRequest(db, own, '103');
-  const accepted = createBooking(db, 'tennis-2', tomorrow, 19, 'open', '102');
+  const own = createBooking(db, 'multi', tomorrow, 1080, 1140, 'open', SELF);
+  createRequest(db, own, '104');
+  const accepted = createBooking(db, 'tennis-2', tomorrow, 1170, 1230, 'open', '102');
   createRequest(db, accepted, SELF, 'accepted');
-  createBooking(db, 'tennis-2', moveDate(startDate, -1), 17, 'closed', SELF);
+  createBooking(db, 'tennis-2', moveDate(startDate, -1), 1020, 1080, 'closed', SELF);
   const monday = weekStart(startDate);
   for (let ago = 1; ago <= 3; ago += 1) {
-    const booking = createBooking(db, 'stadium', moveDate(monday, -7 * ago + 2), 17, 'open', SELF);
+    const booking = createBooking(db, 'stadium', moveDate(monday, -7 * ago + 2), 1020, 1080, 'open', SELF);
     booking.playedBy.push(SELF);
   }
   return db;
@@ -74,7 +76,25 @@ function seedDemo(startDate) {
 function loadDemo(currentDate) {
   try {
     const saved = JSON.parse(globalThis.localStorage?.getItem(STORAGE_KEY) ?? 'null');
-    if (saved?.version === 1 && Array.isArray(saved.bookings)) memory = saved;
+    if (!saved?.profile || !Array.isArray(saved.bookings) || ![1, 2].includes(saved.version)) {
+      return memory ??= seedDemo(currentDate);
+    }
+    const needsIntervals = saved.version === 1;
+    if (needsIntervals) {
+      saved.version = 2;
+      saved.bookings = saved.bookings.map(({ hour, ...booking }) => ({
+        ...booking,
+        startMinute: hour * 60,
+        endMinute: (hour + 1) * 60,
+      }));
+    }
+    const renamedTeam = LEGACY_TEAMS[saved.profile.team];
+    if (renamedTeam) saved.profile.team = renamedTeam;
+    if (needsIntervals || renamedTeam) {
+      saveDemo(saved);
+    } else {
+      memory = saved;
+    }
   } catch {
     // Storage may be disabled by the browser. Keep this tab usable in memory.
   }
@@ -98,16 +118,24 @@ function person(db, id) {
   return { ...DEMO_PROFILES[id] };
 }
 
-function canPlay(booking) {
-  return booking.hostId === SELF || booking.requests.some(({ userId, status }) => userId === SELF && status === 'accepted');
+function canPlay(booking, playerId = SELF) {
+  return booking.hostId === playerId || booking.requests.some(({ userId, status }) => userId === playerId && status === 'accepted');
+}
+
+function overlaps(a, b) {
+  return a.date === b.date && a.startMinute < b.endMinute && b.startMinute < a.endMinute;
+}
+
+function hasPersonalOverlap(db, interval, playerId) {
+  return db.bookings.some((booking) => booking.id !== interval.id && overlaps(booking, interval) && canPlay(booking, playerId));
 }
 
 function visibleBooking(db, booking) {
-  const { id, venueId, date, hour, visibility, hostId, requests, playedBy } = booking;
+  const { id, venueId, date, startMinute, endMinute, visibility, hostId, requests, playedBy } = booking;
   const owns = hostId === SELF;
   const canView = owns || visibility === 'open';
   const relation = owns ? 'mine' : canView && db.friends[hostId] === 'accepted' ? 'friend' : 'other';
-  const result = { id, venueId, date, hour, visibility, relation };
+  const result = { id, venueId, date, startMinute, endMinute, visibility, relation };
   if (canView) {
     result.host = person(db, hostId);
     result.participants = requests.filter(({ status }) => status === 'accepted').map(({ userId }) => person(db, userId));
@@ -118,8 +146,8 @@ function visibleBooking(db, booking) {
   return result;
 }
 
-function sortByDateThenHour(a, b) {
-  return a.date.localeCompare(b.date) || a.hour - b.hour || a.venueId.localeCompare(b.venueId);
+function sortByDateThenStart(a, b) {
+  return a.date.localeCompare(b.date) || a.startMinute - b.startMinute || a.venueId.localeCompare(b.venueId);
 }
 
 function readState(db, date, currentDate, now) {
@@ -130,13 +158,13 @@ function readState(db, date, currentDate, now) {
     streak: weeklyStreak(playedDates, currentDate),
     playedThisWeek: playedDates.some((date) => date >= week && date <= currentDate),
   };
-  const bookings = db.bookings.filter((booking) => booking.date === date).sort(sortByDateThenHour);
-  const mine = db.bookings.filter(canPlay).sort(sortByDateThenHour);
+  const bookings = db.bookings.filter((booking) => booking.date === date).sort(sortByDateThenStart);
+  const mine = db.bookings.filter((booking) => canPlay(booking)).sort(sortByDateThenStart);
   const requests = mine.flatMap((booking) => {
-    if (booking.hostId !== SELF || slotStartsAt(booking.date, booking.hour) <= now) return [];
-    const { id: bookingId, venueId, date, hour } = booking;
+    if (booking.hostId !== SELF || timeAt(booking.date, booking.startMinute) <= now) return [];
+    const { id: bookingId, venueId, date, startMinute, endMinute } = booking;
     return booking.requests.filter(({ status }) => status === 'pending').map(({ id, userId }) => ({
-      id, bookingId, venueId, date, hour, person: person(db, userId),
+      id, bookingId, venueId, date, startMinute, endMinute, person: person(db, userId),
     }));
   });
   const friends = Object.entries(db.friends).map(([id, status]) => ({ ...person(db, id), status }));
@@ -156,20 +184,25 @@ function requireBooking(db, bookingId) {
 }
 
 function requireUpcoming(booking, now) {
-  if (slotStartsAt(booking.date, booking.hour) <= now) throw new Error('Этот слот уже начался.');
+  if (timeAt(booking.date, booking.startMinute) <= now) throw new Error('Эта игра уже началась.');
 }
 
 function mutate(db, date, action, data, now) {
   switch (action) {
     case 'book': {
-      const { venueId, hour, visibility } = data;
-      if (!VENUES.some(({ id }) => id === venueId) || !HOURS.includes(hour)) throw new Error('Выбери площадку и время.');
-      if (visibility !== 'open' && visibility !== 'closed') throw new Error('Выбери тип брони.');
-      requireUpcoming({ date, hour }, now);
-      if (db.bookings.some((booking) => booking.venueId === venueId && booking.date === date && booking.hour === hour)) {
-        throw new Error('Это время уже занято.');
+      const { venueId, startMinute, endMinute, visibility } = data;
+      if (!VENUES.some(({ id }) => id === venueId)) throw new Error('Выбери площадку.');
+      if (!Number.isInteger(startMinute) || !Number.isInteger(endMinute) || startMinute < OPEN_MINUTE || endMinute > CLOSE_MINUTE || endMinute <= startMinute) {
+        throw new Error('Выбери время начала и конца между 09:00 и 21:00.');
       }
-      createBooking(db, venueId, date, hour, visibility, SELF);
+      if (visibility !== 'open' && visibility !== 'closed') throw new Error('Выбери тип брони.');
+      const interval = { date, startMinute, endMinute };
+      requireUpcoming(interval, now);
+      if (db.bookings.some((booking) => booking.venueId === venueId && overlaps(booking, interval))) {
+        throw new Error('Площадка уже занята в это время.');
+      }
+      if (hasPersonalOverlap(db, interval, SELF)) throw new Error('У тебя уже есть игра в это время.');
+      createBooking(db, venueId, date, startMinute, endMinute, visibility, SELF);
       return;
     }
     case 'cancel': {
@@ -194,6 +227,7 @@ function mutate(db, date, action, data, now) {
       const request = booking.requests.find(({ id }) => id === data.requestId);
       if (request.status !== 'pending') return;
       if (typeof data.accept !== 'boolean') throw new Error('Выбери ответ на заявку.');
+      if (data.accept && hasPersonalOverlap(db, booking, request.userId)) throw new Error('У игрока уже есть игра в это время.');
       request.status = data.accept ? 'accepted' : 'declined';
       return;
     }
@@ -218,14 +252,16 @@ function mutate(db, date, action, data, now) {
     }
     case 'played': {
       const booking = requireBooking(db, data.bookingId);
-      if (!canPlay(booking) || slotEndsAt(booking.date, booking.hour) > now) {
+      if (!canPlay(booking) || timeAt(booking.date, booking.endMinute) > now) {
         throw new Error('Отметить игру можно после завершения своей брони или подтверждённой игры.');
       }
       if (!booking.playedBy.includes(SELF)) booking.playedBy.push(SELF);
       return;
     }
     case 'settings': {
-      if (data.team !== undefined && !TEAMS.some(({ id }) => id === data.team)) throw new Error('Выбери команду из списка.');
+      if (data.team !== undefined && data.team !== '' && !TEAMS.some(({ id }) => id === data.team)) {
+        throw new Error('Выбери команду из списка.');
+      }
       if (data.reminders !== undefined && typeof data.reminders !== 'boolean') throw new Error('Проверь настройку напоминаний.');
       if (data.team !== undefined) db.profile.team = data.team;
       if (data.reminders !== undefined) db.profile.reminders = data.reminders;

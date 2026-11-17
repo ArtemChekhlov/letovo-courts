@@ -1,36 +1,32 @@
-// An original schematic. The order of the sports grounds comes from the
-// archived Letovo campus map, and the school's footprint from ATRIUM's plans.
+// Original north-up schematic based on the Letovo campus photograph and ATRIUM's site plan.
+// https://letovo.ru/komfortnaya-sreda/o-kampuse
+// https://atrium.ru/projects/shkola-letovo/
+// Sports grounds and orientation checked against © OpenStreetMap contributors.
+// https://www.openstreetmap.org/copyright
 const width = 1000;
 const height = 650;
 
 export const pins = Object.freeze({
-  stadium: { x: 0.55, y: 0.74 },
-  'tennis-1': { x: 0.23, y: 0.52 },
-  'tennis-2': { x: 0.37, y: 0.52 },
-  multi: { x: 0.68, y: 0.42 },
+  stadium: { x: 0.278, y: 0.72 },
+  'tennis-1': { x: 0.172, y: 0.54 },
+  'tennis-2': { x: 0.276, y: 0.472 },
+  multi: { x: 0.415, y: 0.449 },
 });
 
-function seededRandom(seed) {
-  return () => {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return seed / 4294967296;
-  };
-}
-
-function shape(ctx, outline, fill, stroke, weight = 1) {
-  const path = new Path2D(outline);
+function path(ctx, outline, fill, stroke, weight = 1) {
+  const trace = new Path2D(outline);
   if (fill) {
     ctx.fillStyle = fill;
-    ctx.fill(path);
+    ctx.fill(trace);
   }
   if (stroke) {
     ctx.strokeStyle = stroke;
     ctx.lineWidth = weight;
-    ctx.stroke(path);
+    ctx.stroke(trace);
   }
 }
 
-function rounded(ctx, x, y, w, h, radius, fill, stroke, weight = 1) {
+function rect(ctx, x, y, w, h, radius, fill, stroke, weight = 1) {
   ctx.beginPath();
   ctx.roundRect(x, y, w, h, radius);
   if (fill) {
@@ -44,298 +40,217 @@ function rounded(ctx, x, y, w, h, radius, fill, stroke, weight = 1) {
   }
 }
 
-function ellipse(ctx, x, y, rx, ry, color, stroke) {
+function circle(ctx, x, y, radius, fill, stroke, weight = 1) {
   ctx.beginPath();
-  ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
-  ctx.fillStyle = color;
-  ctx.fill();
+  ctx.arc(x, y, radius, 0, 2 * Math.PI);
+  if (fill) {
+    ctx.fillStyle = fill;
+    ctx.fill();
+  }
   if (stroke) {
     ctx.strokeStyle = stroke;
-    ctx.lineWidth = 0.8;
+    ctx.lineWidth = weight;
     ctx.stroke();
   }
 }
 
-function drawContourLines(ctx) {
-  const leftContours = [
-    'M-34 101C43 85 41 156 99 173C143 186 178 147 202 119C223 95 237 71 278 70',
-    'M-38 127C37 106 34 170 94 190C151 210 186 161 216 134C244 109 250 94 294 94',
-    'M-43 156C38 133 38 196 95 211C146 224 180 200 213 171C246 142 265 120 290 122',
-    'M-18 186C38 172 56 216 90 227C137 242 167 228 203 206',
-    'M-23 211C35 203 50 236 81 244C117 254 143 248 164 237',
-    'M-44 329C10 308 54 289 103 300C136 308 164 329 164 358C163 392 108 410 107 444C106 472 139 479 175 473',
-    'M-32 346C24 321 63 308 100 320C125 328 147 346 144 365C139 391 88 405 86 446C84 488 130 502 174 494',
-    'M-20 364C34 339 65 332 101 340C126 346 128 370 100 383C58 402 45 428 51 454C59 498 115 525 164 516',
-    'M-37 386C19 361 66 353 99 364',
-    'M-17 472C25 537 105 551 155 539C206 526 233 551 236 572',
-    'M-26 503C37 559 118 570 170 556C194 550 223 561 226 581',
-  ];
-  for (const contour of leftContours) shape(ctx, contour, null, '#78894538', 1.35);
+const river = 'M-24 535C49 527 77 544 121 552S187 581 222 576C263 571 293 559 332 559C380 559 388 525 422 523C459 521 464 558 505 552C536 547 535 514 573 518C604 522 607 570 646 567C680 563 697 581 718 583C746 586 751 548 779 550C808 552 818 578 844 575C863 572 868 543 900 552C938 566 930 597 969 591L1024 570';
+const street = 'M-20 370C44 348 107 311 141 251C172 195 178 159 206 118C223 92 254 82 291 94C498 154 697 143 1033 193';
+const riversideTrail = 'M-20 621C117 613 131 643 224 621C297 605 320 593 362 591C407 588 452 612 474 598C488 589 477 576 476 556M477 595C529 615 545 607 573 589C603 568 632 610 668 605C703 598 725 632 775 616C801 607 824 610 852 626C899 648 919 628 1016 624';
 
-  const rightContours = [
-    'M698 103C739 85 806 112 816 158C835 231 789 237 796 277C800 312 870 332 857 384',
-    'M706 126C746 111 790 135 800 167C823 239 772 246 779 288C784 328 840 338 840 376',
-    'M715 151C745 140 772 153 779 185C789 235 747 262 764 298C774 324 803 333 813 360',
-    'M701 575C741 565 761 588 789 585C823 581 858 557 876 532',
-    'M696 594C731 586 757 614 794 605C832 595 870 568 894 544',
-    'M691 613C728 606 753 633 796 625C838 616 891 583 905 560',
-  ];
-  for (const contour of rightContours) shape(ctx, contour, null, '#7889454a', 1.45);
+function drawTerrain(ctx) {
+  ctx.fillStyle = '#e8ebde';
+  ctx.fillRect(0, 0, width, height);
+
+  path(ctx, 'M-5 11H1007V181C928 177 893 158 804 164C722 169 666 134 604 136C518 140 450 117 398 122C339 130 286 76 242 90C192 103 171 174 143 215C95 285 37 293-10 315Z', '#dce6d0');
+  path(ctx, 'M-8 374C103 325 135 280 156 240C182 188 186 145 219 119C263 87 332 133 407 143C596 166 781 153 1009 204V567L968 600L849 580L740 591L609 568L494 563L421 535L323 565L238 584L133 580L-8 551Z', '#d2e6c8');
+  path(ctx, 'M-28 477C44 493 112 522 153 543C207 570 262 532 321 538C370 542 385 494 430 499C472 503 480 516 516 514C555 511 580 491 614 520C638 542 658 525 691 540C719 553 736 547 760 529C790 511 814 553 842 547C887 535 891 520 922 537C961 558 989 529 1028 544V655H-28Z', '#bcd7b6');
+  path(ctx, 'M-25 555C51 546 85 557 119 571C164 596 204 615 268 589C316 571 355 583 398 557C453 524 450 576 506 572C551 570 563 545 587 550C608 561 608 593 646 590C701 587 708 621 752 594C783 577 805 583 828 595C873 618 890 567 916 583C931 593 945 625 977 616L1020 587V650H-25Z', '#88b491');
+  path(ctx, 'M-28 605C74 584 146 649 215 624C289 598 364 622 414 591C467 556 507 629 550 602C598 574 623 616 657 613C700 609 739 651 798 625C836 607 857 647 892 628C928 605 935 647 1008 637V655H-28Z', '#72a381');
+  path(ctx, 'M710-8C794 34 798 93 866 105C912 113 945 82 1006 107V-8Z', '#bccfae');
+  path(ctx, 'M-5 241C35 215 40 176 75 169C93 166 105 177 119 188C82 236 57 257-5 286Z', '#c6dbb9');
+  path(ctx, 'M121 244C147 183 143 156 174 105C195 76 227 62 262 66C297 70 331 92 374 100M446 104C474 109 558 117 611 116C695 111 746 127 804 137M-12 453C37 465 77 487 113 506M738 486C805 512 840 510 895 494C938 482 977 472 1012 488', null, '#b6caa9', 1.3);
+
+  path(ctx, river, null, '#75a995', 20);
+  path(ctx, river, null, '#619ea4', 13);
+  path(ctx, river, null, '#8fc6c7', 7);
 }
 
-function drawPaths(ctx) {
-  const ring = 'M65 278C105 253 140 249 196 246C277 242 343 264 411 251C459 242 486 202 504 169C526 126 608 121 658 134C727 152 747 186 747 226C746 267 729 306 751 339C767 360 800 360 808 388C819 421 791 486 760 530C720 584 646 595 573 582C489 569 451 586 402 589C333 594 303 555 276 515C247 472 215 473 164 475';
-  const pathToSchool = 'M-20 240C46 241 57 235 107 223C168 211 185 151 247 134C302 122 351 160 412 147C463 136 480 104 515 91C594 57 698 43 813 35C859 32 906 44 930 66';
-  const sportsSpine = 'M144 380C209 404 262 391 309 373C357 356 427 345 466 315C508 286 537 249 556 193';
-  const shorterPaths = 'M414 249C438 286 453 327 482 351C512 375 586 371 636 353C676 338 705 317 738 301M474 318C455 356 412 402 385 456C368 490 349 518 306 520M648 137C683 106 706 91 756 95C799 98 816 103 837 93M746 225C786 237 817 249 873 225M807 386C834 389 848 405 858 432M163 474C114 460 94 469 62 494C39 506 11 505-21 500';
-  for (const [path, weight] of [[ring, 19], [pathToSchool, 24], [sportsSpine, 14], [shorterPaths, 10]]) {
-    shape(ctx, path, null, '#77834655', weight + 3);
-    shape(ctx, path, null, '#e2dbad', weight);
-    shape(ctx, path, null, '#f0e8be', Math.max(weight - 8, 2));
+function drawRoads(ctx) {
+  path(ctx, street, null, '#bac6ae', 17);
+  path(ctx, street, null, '#f9f7ec', 14);
+  ctx.setLineDash([13, 10]);
+  path(ctx, street, null, '#d9d7c6', 1.5);
+  ctx.setLineDash([]);
+
+  const campusDrive = 'M284 94C254 133 232 181 226 209C217 239 236 264 261 257L333 227C364 212 398 185 435 188C507 192 552 198 594 199L686 204C722 202 751 186 774 174M776 173C794 210 797 234 778 253L735 282C705 307 709 378 690 408C676 428 698 456 731 463L901 480C925 478 938 464 941 441L940 318C937 280 897 268 855 259C821 253 789 251 778 253';
+  const innerWalk = 'M112 460C138 441 137 384 171 360C223 326 294 340 328 325C360 313 381 295 410 294C447 293 477 324 492 347C518 387 550 397 589 398C637 400 670 407 690 408M194 378C210 408 247 406 274 396L360 359C403 340 451 341 492 347M488 349C477 392 456 437 469 473L476 553M442 190C453 220 460 265 461 315M546 393C559 379 571 362 595 351M588 398C600 431 614 455 654 483M653 480C698 489 740 481 773 477M735 381L786 378L827 404L878 398L933 388M793 286C821 300 832 328 838 349C843 369 857 382 878 398';
+  const smallWalk = 'M279 268C289 285 316 285 332 269L356 249M355 249C377 251 404 241 419 222M332 269C338 285 356 303 382 307M176 269C192 278 214 279 240 272L268 265M154 398C134 388 112 391 97 406M511 324L496 350M515 366L568 343L608 338M655 248L660 191M776 253L839 240L916 270';
+  for (const [outline, weight] of [[campusDrive, 13], [innerWalk, 9], [smallWalk, 5]]) {
+    path(ctx, outline, null, '#9bb597', weight + 2);
+    path(ctx, outline, null, '#f9f6ea', weight);
+  }
+  path(ctx, riversideTrail, null, '#d9e6c4', 4);
+
+  path(ctx, 'M473 533L480 558', null, '#6d7e64', 13);
+  path(ctx, 'M472 531L479 556', null, '#d7b786', 9);
+  path(ctx, 'M468 532L475 557M476 530L483 555', null, '#f2d9ae', 1.4);
+  path(ctx, 'M470 536L476 534M472 543L478 541M474 550L480 548', null, '#ac8963', 1.15);
+
+  path(ctx, 'M251 134L311 146L272 211L225 194Z', '#c0cdb6', '#a7baa2');
+  path(ctx, 'M248 143L291 154M243 151L286 161M239 159L281 169M236 167L277 177M231 175L273 185M229 183L268 193', null, '#ebeee2', 1.25);
+  path(ctx, 'M825 195L992 217L986 238L820 213Z', '#c3d0bc', '#a7baa3');
+  path(ctx, 'M837 199L834 214M848 201L845 216M859 202L856 217M870 204L867 219M881 205L878 220M892 206L889 222M903 208L900 223M914 209L911 225M925 211L922 226M936 212L933 227M947 214L944 229M958 215L955 230M969 217L966 232M980 218L977 233', null, '#e9eee1', 1.2);
+  circle(ctx, 492, 347, 12, '#f9f6ea', '#9bb597', 1.5);
+  circle(ctx, 492, 347, 5, '#98ba96');
+}
+
+function drawPlanting(ctx) {
+  const groves = [
+    [27, 13, 170, 100, 25], [63, 154, 72, 56, 11], [892, 40, 121, 72, 46],
+    [674, 20, 118, 46, 16], [984, 112, 111, 42, 20],
+    [22, 568, 80, 55, 28], [138, 610, 123, 62, 46], [300, 625, 114, 51, 36],
+    [388, 574, 57, 41, 19], [515, 598, 83, 43, 23], [640, 623, 96, 43, 30],
+    [764, 618, 98, 43, 32], [878, 617, 81, 40, 25], [987, 625, 70, 41, 25],
+    [955, 515, 49, 27, 16], [669, 503, 61, 21, 12], [85, 475, 64, 31, 16],
+    [459, 425, 41, 46, 13], [543, 433, 49, 32, 18], [348, 171, 69, 22, 10],
+    [393, 262, 33, 19, 8], [807, 426, 34, 43, 9], [614, 380, 45, 18, 8],
+  ];
+  let seed = 8254;
+  function random() {
+    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
+    return seed / 4294967296;
   }
 
-  ctx.setLineDash([1, 7]);
-  shape(ctx, 'M899 84C941 101 949 141 944 181C936 220 910 258 928 281C947 305 980 312 1008 292M897 432C909 475 957 490 997 466', null, '#b9c58c', 3);
-  ctx.setLineDash([]);
+  const shades = ['#6b9a72', '#5e8f70', '#6f9e76', '#83ad7b', '#4f7f65', '#8ab280'];
+  for (const [centerX, centerY, spreadX, spreadY, count] of groves) {
+    for (let i = 0; i < count; i++) {
+      const angle = random() * Math.PI * 2;
+      const distance = Math.sqrt(random());
+      const x = centerX + Math.cos(angle) * spreadX * distance;
+      const y = centerY + Math.sin(angle) * spreadY * distance;
+      const size = 4 + random() * 8;
+      const color = shades[Math.floor(random() * shades.length)];
+      circle(ctx, x + 2, y + 2.8, size, '#31514041');
+      circle(ctx, x, y, size, color, '#5e8e70a0', 0.8);
+      path(ctx, `M${x - size * .69} ${y - size * .2}q${size * .1} ${-size * .46} ${size * .59} ${-size * .52}`, null, '#d4e3bf90', 1.2);
+    }
+  }
 }
 
-function drawRiver(ctx) {
-  const bank = 'M904-25C872 55 914 89 887 159C859 225 866 262 897 299C927 335 908 388 881 424C848 471 864 506 908 543C945 574 973 606 942 680';
-  shape(ctx, bank, null, '#6c8548', 61);
-  shape(ctx, bank, null, '#b3bd77', 53);
-  shape(ctx, bank, null, '#416d54', 43);
-  shape(ctx, bank, null, '#618f72', 39);
-  shape(ctx, bank, null, '#7da58b', 31);
-  const sparkles = 'M892 19C890 44 898 52 898 66M899 103C899 114 902 123 894 146M881 185C878 193 876 203 876 214M885 264C890 277 896 288 907 291M914 322C921 341 915 350 915 362M903 393L894 407M876 459C874 469 877 476 877 482M889 512C897 521 902 528 910 531M933 563L944 574M959 600C961 612 967 619 960 630';
-  shape(ctx, sparkles, null, '#a2c3a1', 1.3);
-
+function building(ctx, outline, detailing = '') {
   ctx.save();
-  ctx.translate(888, 237);
-  ctx.rotate(-0.28);
-  rounded(ctx, -28, -10, 58, 20, 3, '#666f4b');
-  rounded(ctx, -28, -12, 58, 18, 2, '#dbc89b');
-  rounded(ctx, -28, -13, 58, 2.5, 1, '#f3e6ba');
-  rounded(ctx, -28, 6, 58, 2.5, 1, '#91865f');
-  for (let x = -24; x < 28; x += 5) shape(ctx, `M${x} -10v16`, null, '#9b895868', 0.8);
+  ctx.translate(4, 7);
+  path(ctx, outline, '#48684e48');
   ctx.restore();
+
+  path(ctx, outline, '#faf4e6', '#a79f8a', 1.6);
+  if (detailing) path(ctx, detailing, null, '#d1c6b1', 2.5);
 }
 
-function drawSmallBuilding(ctx, x, y, w, h, angle, color) {
+function drawBuildings(ctx) {
+  // School, housing, greenhouse and service buildings drawn in reference order.
+  building(ctx, 'M477 262L529 193L567 188L584 191L665 227L682 224L720 204L746 228L721 252L679 274L669 293L658 331L636 354L608 339L601 298L560 299L511 293L493 284Z',
+    'M490 260L535 207L560 203L578 206L616 223L595 282L544 282L509 277Z M650 241L684 236L717 219L731 228L710 242L669 264 M641 274L652 274L649 313L636 339L619 331L611 298');
+  path(ctx, 'M615 223L649 237L651 258L631 277L602 279L594 263Z', '#9cb7ab', '#809a92', 1.3);
+  path(ctx, 'M613 232L643 243M607 243L646 252M600 253L637 264M608 268L629 269', null, '#dbe4d2', 1.4);
+  path(ctx, 'M507 283L541 288L590 290M621 335L638 346M695 259L724 243', null, '#a89e84', 1.8);
+
+  building(ctx, 'M267 232L294 241L287 262L295 265L269 309L242 298L263 260Z', 'M268 243L281 248L268 282L253 294');
+  building(ctx, 'M344 213L373 222L365 246L362 285L334 284L335 249L341 241Z', 'M347 227L361 231L354 270L341 269');
+  building(ctx, 'M418 190L440 214L451 253L423 263L408 223L397 205Z', 'M418 205L428 217L440 246L430 249');
+  building(ctx, 'M610 407L632 413L652 433L673 473L647 485L622 450L575 431L587 400Z', 'M587 415L630 426L652 469');
+  building(ctx, 'M770 289L799 292L788 347L735 389L715 370L757 336Z', 'M778 306L775 340L735 375');
+  building(ctx, 'M733 404L800 413L797 440L753 436L706 466L686 443Z', 'M706 450L741 422L784 424');
+  building(ctx, 'M895 305L920 333L881 362L871 417L899 464L874 480L839 436L850 348Z', 'M898 326L864 358L854 430L879 464');
+  building(ctx, 'M914 246L931 234L963 246L971 268L950 278L928 267Z', 'M927 251L950 251L961 264');
+
+  building(ctx, 'M110 402L154 389L160 405L114 421Z');
+  building(ctx, 'M174 310L186 302L196 310L183 326L171 321Z');
+  path(ctx, 'M164 380L181 373L193 392L175 400Z', '#a9c8bb', '#6b8f81', 1.5);
+  path(ctx, 'M172 377L184 397M177 375L189 394M169 389L188 381', null, '#def0e3', 1.05);
+
+  // The amphitheatre steps run along the south face of the main building.
+  for (let i = 0; i < 5; i++) {
+    path(ctx, `M${512 + i * 4} ${310 + i * 5} Q${558 + i * 1.5} ${326 + i * 5} ${599 - i * 2} ${313 + i * 5}`, null, '#a7aa8f', 2.6);
+  }
+}
+
+function drawMinorCourt(ctx, x, y, angle, wide = 37, tall = 18) {
   ctx.save();
   ctx.translate(x, y);
   ctx.rotate(angle);
-  rounded(ctx, -w / 2 + 5, -h / 2 + 8, w, h, 2, '#4d5f3270');
-  rounded(ctx, -w / 2, -h / 2 + 3, w, h, 2, '#7c7459');
-  rounded(ctx, -w / 2, -h / 2, w, h, 2, color, '#766e55', 1.1);
-  shape(ctx, `M${-w / 2 + 3} ${-h / 2 + 2}h${w - 6}M${-w / 2 + 3} 0h${w - 6}`, null, '#f7e8c4ab', 1.5);
-  for (let windowX = -w / 2 + 4; windowX <= w / 2 - 5; windowX += 6) {
-    rounded(ctx, windowX, h / 2 + 0.2, 3, 2.9, 0.8, '#4f5b4b');
-  }
+  rect(ctx, -wide / 2 - 3, -tall / 2 - 3, wide + 6, tall + 6, 3, '#f4eedc', '#88a58b', 1.2);
+  rect(ctx, -wide / 2, -tall / 2, wide, tall, 2, '#65968c');
+  rect(ctx, -wide / 2 + 3, -tall / 2 + 3, wide - 6, tall - 6, 1, null, '#b8dacc', 0.8);
+  path(ctx, `M0 ${-tall / 2 + 3}v${tall - 6}`, null, '#b8dacc', 0.8);
   ctx.restore();
 }
 
-function drawSchool(ctx) {
+function drawTennis(ctx, id) {
+  const { x, y } = pins[id];
   ctx.save();
-  ctx.translate(521, 133);
-  ctx.rotate(-0.18);
-
-  const school = 'M-18-35L2-22L82-75L107-47L54-4L34 15L54 89L13 103L-14 40L-72 45L-112 23L-112-18L-54-12Z';
-  ctx.save();
-  ctx.translate(12, 16);
-  shape(ctx, school, '#4f623e5c', '#4f623e33', 9);
-  ctx.restore();
-  ctx.save();
-  ctx.translate(0, 6);
-  shape(ctx, school, '#83765d', '#727252', 1);
-  ctx.restore();
-  shape(ctx, school, '#d9c9a2', '#968465', 2);
-  shape(ctx, 'M-107-14L-53-7L-37 9L-49 35L-70 38L-106 19Z', '#e1d6b7', '#b2a487', 1.7);
-  shape(ctx, 'M-4-21L83-69L102-47L33 9L12 4Z', '#e6d9b7', '#ad9e7f', 1.7);
-  shape(ctx, 'M-10 36L26 23L48 88L15 97Z', '#e1d0a8', '#a69675', 1.7);
-  shape(ctx, 'M-18-24L-2-15L8 5L28 13L15 30L-15 38L-42 25L-40 5Z', '#869d86', '#646f57', 1.5);
-  shape(ctx, 'M-21-19L-15 31M-34-7L3-8M-38 3L13 5M-40 13L19 16M-32 23L17 24', null, '#dae1c4b0', 1.1);
-  shape(ctx, 'M-104 21L-70 39L-49 35M46 88L16 99M57 0L101-42', null, '#786b55', 2);
-  shape(ctx, 'M-100-8L-55-2M19-13L83-57M4 45L24 87', null, '#f9efd1', 2.2);
-  for (let i = 0; i < 11; i++) {
-    rounded(ctx, -104 + i * 4.6, 25 + i * 1.38, 2, 2.7, 0.4, '#5e6553');
-    rounded(ctx, 57 + i * 4.05, -i * 3.9, 3, 2, 0.4, '#5e6553');
-  }
+  ctx.translate(x * width, y * height);
+  ctx.rotate(-0.38);
+  rect(ctx, -56, -20, 113, 47, 5, '#56726264');
+  rect(ctx, -58, -24, 114, 47, 6, '#f8f5e9', '#84a68f', 1.7);
+  rect(ctx, -54, -20, 106, 39, 3, '#28796e');
+  rect(ctx, -47, -15, 92, 30, 0.6, '#399987', '#effae8', 1.2);
+  path(ctx, 'M-47-10H45M-47 10H45M-26-10V10M26-10V10M-26 0H26M-1-19V18', null, '#effae8', 1.2);
   ctx.restore();
 }
 
-function drawCampusBuildings(ctx) {
-  for (const [x, y] of [[181, 101], [242, 87], [304, 96], [242, 202], [311, 211], [351, 174]]) {
-    drawSmallBuilding(ctx, x, y, 51, 21, -0.24, '#d7c9a1');
-  }
-  for (const [x, y] of [[754, 65], [821, 107], [771, 151], [831, 168]]) {
-    drawSmallBuilding(ctx, x, y, 48, 23, 0.41, '#d4c5aa');
-  }
-  drawSmallBuilding(ctx, 949, 70, 68, 30, 0.49, '#d0bda1');
-  drawSmallBuilding(ctx, 161, 523, 58, 28, -0.22, '#a7b999');
-  drawSmallBuilding(ctx, 84, 537, 42, 19, -0.2, '#c9b991');
-  drawSchool(ctx);
+function drawMulti(ctx) {
+  const { x, y } = pins.multi;
   ctx.save();
-  ctx.translate(390, 151);
-  ctx.rotate(-0.2);
-  for (let i = 0; i < 5; i++) {
-    shape(ctx, `M${-33 + i * 5} ${-10 + i * 3}q28 28 60 10`, null, '#958b67', 2);
-  }
-  ctx.restore();
-}
-
-function paintTrees(ctx, random) {
-  const groups = [
-    [42, 57, 130, 112, 72], [248, 31, 133, 43, 28], [378, 61, 52, 72, 29],
-    [74, 187, 80, 47, 29], [122, 278, 76, 40, 22], [45, 394, 85, 82, 45],
-    [76, 599, 130, 76, 68], [234, 606, 63, 56, 37], [365, 634, 98, 55, 51],
-    [652, 625, 176, 40, 36], [809, 576, 79, 84, 46], [804, 471, 31, 54, 15],
-    [835, 324, 51, 89, 42], [970, 303, 40, 127, 58], [991, 564, 55, 119, 49],
-    [970, 139, 60, 66, 42], [764, 9, 133, 39, 23], [599, 19, 142, 32, 25],
-    [186, 458, 46, 40, 14], [315, 464, 45, 36, 15], [425, 194, 22, 23, 7],
-  ];
-  const colors = ['#496b3f', '#5c783e', '#738b43', '#5a804c', '#688341', '#3f6547', '#83984b', '#51734b'];
-  const trees = [];
-  for (const [baseX, baseY, spreadX, spreadY, count] of groups) {
-    for (let i = 0; i < count; i++) {
-      const angle = Math.PI * 2 * random();
-      const distance = Math.sqrt(random());
-      trees.push({
-        x: baseX + Math.cos(angle) * distance * spreadX,
-        y: baseY + Math.sin(angle) * distance * spreadY,
-        scale: 0.56 + 0.92 * random(),
-        color: colors[Math.floor(random() * colors.length)],
-        pine: random() < 0.37,
-      });
-    }
-  }
-  trees.sort((a, b) => a.y - b.y);
-  for (const { x, y, scale, color, pine } of trees) {
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.scale(scale, scale);
-    ellipse(ctx, 6, 5, 11, 6, '#43653f4d');
-    if (pine) {
-      shape(ctx, 'M0-14L6-6L4-6L9 1L6 1L11 8Q1 11-10 8L-6 2L-8 2L-4-6L-6-6Z', color, '#355d4166');
-      shape(ctx, 'M0-11L-3-5L-1-5L-5 1M-5 4L-7 7', null, '#c0c87678', 1.2);
-      shape(ctx, 'M1-3L1 10', null, '#355d416e', 1);
-    } else {
-      shape(ctx, 'M-7-7C-5-10-1-10 2-9C5-9 8-6 10-3C12 1 9 4 7 6C6 9 1 9-2 8C-6 8-9 6-10 2C-11-3-9-5-7-7Z', color, '#48683a96', 1.1);
-      shape(ctx, 'M-7 0Q-7-5-1-6M2-5q4 0 6 4', null, '#cbd58272', 1.05);
-      ellipse(ctx, 2, 1, 2.9, 1.7, '#dce29230');
-    }
-    ctx.restore();
-  }
-}
-
-function drawFence(ctx, x, y, w, h) {
-  rounded(ctx, x, y, w, h, 6, null, '#626f53a3', 1.3);
-  for (let post = x + 7; post < x + w; post += 13) {
-    ellipse(ctx, post, y, 1.3, 1.3, '#f3ecc6');
-    ellipse(ctx, post, y + h, 1.3, 1.3, '#f3ecc6');
-  }
-  for (let post = y + 13; post < y + h - 5; post += 13) {
-    ellipse(ctx, x, post, 1.3, 1.3, '#f3ecc6');
-    ellipse(ctx, x + w, post, 1.3, 1.3, '#f3ecc6');
-  }
-}
-
-function drawTennisCourt(ctx, x, y, colors) {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(-0.15);
-  rounded(ctx, -66, -34, 132, 74, 9, '#53663e62');
-  rounded(ctx, -69, -40, 134, 76, 7, '#d9c89a', '#a59d6f', 1.5);
-  rounded(ctx, -65, -36, 126, 68, 5, colors[0], '#766945', 1.5);
-  rounded(ctx, -54, -26, 106, 49, 0.4, colors[1]);
-  rounded(ctx, -48, -22, 95, 41, 0.3, null, '#fff0c7', 1.6);
-  shape(ctx, 'M-48-16H47M-48 13H47M-27-16V13M27-16V13M-27-1.5H27M-.5-28V25', null, '#f7eaca', 1.3);
-  shape(ctx, 'M2-23V21', null, '#5a5236bb', 1.2);
-  ellipse(ctx, -0.5, -28, 2, 2, '#f7eaca');
-  ellipse(ctx, -0.5, 25, 2, 2, '#f7eaca');
-  drawFence(ctx, -65, -36, 126, 68);
-  ctx.restore();
-}
-
-function drawMultiCourt(ctx) {
-  ctx.save();
-  ctx.translate(pins.multi.x * width, pins.multi.y * height);
-  ctx.rotate(0.12);
-  for (let i = 0; i < 4; i++) {
-    rounded(ctx, -74 + i * 4, -69 + i * 6, 128 - i * 8, 4, 1, i % 2 ? '#83775a' : '#a59471');
-  }
-  rounded(ctx, -102, -51, 204, 112, 10, '#4b623a64');
-  rounded(ctx, -106, -57, 208, 113, 9, '#cfc092', '#908560', 1.6);
-  rounded(ctx, -101, -52, 197, 102, 6, '#547d64', '#566948', 1.7);
-  rounded(ctx, -88, -42, 172, 83, 2, '#6e9b7d', '#f7efce', 1.8);
-  rounded(ctx, -88, -16, 30, 30, 1, '#ca9671', '#f7efce', 1.7);
-  rounded(ctx, 55, -16, 29, 30, 1, '#ca9671', '#f7efce', 1.7);
-  shape(ctx, 'M-2-42V41M-88-35C-32-35-32 33-88 33M84-35C31-35 31 33 84 33M-58-16a15 15 0 0 1 0 30M55-16a15 15 0 0 0 0 30', null, '#f7efce', 1.7);
-  ellipse(ctx, -2, -1, 10, 10, '#739e81', '#f7efce');
-  ellipse(ctx, -79, -1, 3.2, 3.2, '#a66a47', '#fcf2cd');
-  ellipse(ctx, 75, -1, 3.2, 3.2, '#a66a47', '#fcf2cd');
-  shape(ctx, 'M-84-7v12M80-7v12', null, '#f7efce', 1.4);
-  drawFence(ctx, -101, -52, 197, 102);
+  ctx.translate(x * width, y * height);
+  ctx.rotate(-0.11);
+  rect(ctx, -53, -22, 108, 53, 6, '#637a6b5e');
+  rect(ctx, -55, -26, 108, 53, 5, '#faf7ed', '#7e9d93', 1.8);
+  rect(ctx, -51, -22, 100, 45, 3, '#407da3');
+  rect(ctx, -45, -17, 88, 35, 0.5, '#5c99bd', '#eff7f6', 1.35);
+  rect(ctx, -45, -6, 14, 13, 0.5, '#3477a4', '#eff7f6', 1.25);
+  rect(ctx, 29, -6, 14, 13, 0.5, '#3477a4', '#eff7f6', 1.25);
+  path(ctx, 'M-1-17v35M-45-14q44 14 0 29M43-14q-44 14 0 29', null, '#eff7f6', 1.25);
+  circle(ctx, -1, 0.5, 5.4, '#5c99bd', '#eff7f6', 1.25);
   ctx.restore();
 }
 
 function drawStadium(ctx) {
+  const { x, y } = pins.stadium;
   ctx.save();
-  ctx.translate(pins.stadium.x * width, pins.stadium.y * height);
-  ctx.rotate(-0.17);
-  rounded(ctx, -184, -91, 367, 195, 92, '#465f3663');
-  rounded(ctx, -190, -97, 376, 192, 96, '#d7c496', '#9c8c67', 1.7);
-  rounded(ctx, -181, -87, 356, 172, 85, '#b8674f', '#7d6044', 1.6);
-  for (let i = 1; i < 6; i++) {
-    rounded(ctx, -181 + i * 4, -87 + i * 4, 356 - i * 8, 172 - i * 8, 85 - i * 4, null, '#f5d5a5', 1.35);
+  ctx.translate(x * width, y * height);
+  ctx.rotate(-0.37);
+  rect(ctx, -155, -65, 315, 132, 65, '#46644a70');
+  rect(ctx, -159, -68, 315, 131, 63, '#f9f2dc', '#b1af92', 1.5);
+  rect(ctx, -154, -63, 305, 121, 61, '#c86655', '#a75249', 1.15);
+  for (let lane = 1; lane <= 4; lane++) {
+    const gap = lane * 3.9;
+    rect(ctx, -154 + gap, -63 + gap, 305 - 2 * gap, 121 - 2 * gap, 60 - gap, null, '#f6cfc0', 1.2);
   }
-  rounded(ctx, -157, -63, 307, 123, 60, '#789b46', '#b8aa77', 2.5);
+  rect(ctx, -133, -42, 262, 79, 36, '#5c9e66', '#f6cfc0', 1.1);
   ctx.save();
   ctx.beginPath();
-  ctx.roundRect(-157, -63, 307, 123, 60);
+  ctx.roundRect(-133, -42, 262, 79, 36);
   ctx.clip();
-  for (let stripe = -153; stripe < 151; stripe += 38) {
-    rounded(ctx, stripe, -66, 18, 128, 0, '#95ad58');
+  for (let stripe = -135; stripe <= 130; stripe += 44) {
+    rect(ctx, stripe, -43, 22, 82, 0, '#71ad72');
   }
   ctx.restore();
-  rounded(ctx, -118, -47, 230, 92, 1, null, '#f5efca', 1.7);
-  rounded(ctx, -118, -25, 39, 49, 1, null, '#f5efca', 1.55);
-  rounded(ctx, 73, -25, 39, 49, 1, null, '#f5efca', 1.55);
-  rounded(ctx, -118, -13, 16, 24, 1, null, '#f5efca', 1.4);
-  rounded(ctx, 96, -13, 16, 24, 1, null, '#f5efca', 1.4);
-  rounded(ctx, -123, -9, 5, 16, 1, '#7e964f', '#f5efca', 1.3);
-  rounded(ctx, 112, -9, 5, 16, 1, '#7e964f', '#f5efca', 1.3);
-  shape(ctx, 'M-3-47V45M-79-11q18 11 0 22M73-11q-18 11 0 22', null, '#f5efca', 1.55);
-  ctx.beginPath();
-  ctx.ellipse(-3, -1, 14, 14, 0, 0, Math.PI * 2);
-  ctx.lineWidth = 1.6;
-  ctx.strokeStyle = '#f5efca';
-  ctx.stroke();
-  for (const dot of [-90, -3, 84]) ellipse(ctx, dot, -1, 1.6, 1.6, '#f5efca');
-  shape(ctx, 'M-112 61v24M-108 64v20M104-86v22M108-85v20', null, '#f5d5a5', 1.7);
+  rect(ctx, -101, -31, 198, 58, 0.5, null, '#f2f9dc', 1.5);
+  rect(ctx, -101, -17, 30, 30, 0.5, null, '#f2f9dc', 1.35);
+  rect(ctx, 67, -17, 30, 30, 0.5, null, '#f2f9dc', 1.35);
+  rect(ctx, -104, -7, 11, 11, 0.5, null, '#f2f9dc', 1.2);
+  rect(ctx, 90, -7, 11, 11, 0.5, null, '#f2f9dc', 1.2);
+  path(ctx, 'M-1-31V27M-71-8q13 6 0 12M67-8q-13 6 0 12M-108 39v17M-104 39v17M104-61v17M108-61v17', null, '#f2f9dc', 1.3);
+  circle(ctx, -1, -2, 9.5, null, '#f2f9dc', 1.3);
+  circle(ctx, -1, -2, 1.5, '#f2f9dc');
 
-  rounded(ctx, -85, 91, 170, 33, 6, '#665e46', '#a29773', 1.3);
-  for (let i = 0; i < 4; i++) {
-    rounded(ctx, -82 + i * 2, 93 + i * 6, 164 - i * 4, 3.6, 1, '#cfbb91');
-  }
-  for (const x of [-47, -3, 42]) rounded(ctx, x, 92, 4, 26, 1, '#a59974');
+  // Covered stands on the northwest touchline, shared with the tennis approach.
+  rect(ctx, -115, -86, 226, 14, 2, '#758b83', '#a8ac99', 1.1);
+  rect(ctx, -115, -91, 226, 11, 2, '#e0e3d7', '#a8ac99', 1.2);
+  path(ctx, 'M-108-85H103M-93-90v9M-64-90v9M-35-90v9M-6-90v9M23-90v9M52-90v9M81-90v9', null, '#a8b8a8', 1.1);
   ctx.restore();
-}
-
-function drawTerrainTexture(ctx, random) {
-  for (let i = 0; i < 4100; i++) {
-    const x = random() * width;
-    const y = random() * height;
-    const size = 0.45 + random() * 2;
-    ctx.fillStyle = i % 3 ? '#5a734220' : '#f6edaf63';
-    ctx.fillRect(x, y, size, size / 2);
-  }
-
-  for (let i = 0; i < 270; i++) {
-    const x = 12 + random() * (width - 24);
-    const y = 8 + random() * (height - 16);
-    const size = 2 + random() * 3.4;
-    shape(ctx, `M${x} ${y}q-2-3 ${-size}-3m${size} 3q0-4 1-6m-1 6q3-3 ${size}-2`, null, i % 2 ? '#718d4a65' : '#e5e9a685', 0.9);
-  }
 }
 
 export function drawCampus(canvas) {
@@ -343,33 +258,22 @@ export function drawCampus(canvas) {
   if (canvas.height !== height) canvas.height = height;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
-
-  const random = seededRandom(725419);
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  const grass = ctx.createLinearGradient(0, 0, width, height);
-  grass.addColorStop(0, '#a6b86a');
-  grass.addColorStop(0.51, '#ccd792');
-  grass.addColorStop(1, '#99ac69');
-  ctx.fillStyle = grass;
-  ctx.fillRect(0, 0, width, height);
 
-  shape(ctx, 'M-25-10H238C245 62 206 69 177 123C145 182 119 191 75 186C9 180-15 134-40 148Z', '#809b57');
-  shape(ctx, 'M-22 17C56 48 52 107 107 111C148 114 173 84 178 66C183 44 192 22 205-16H-22Z', '#6f8d4b');
-  shape(ctx, 'M-16 563C79 544 122 588 199 575C258 565 278 603 333 595C397 586 463 603 493 666H-16Z', '#8ca558');
-  shape(ctx, 'M-19 624C63 588 136 643 193 617C245 594 301 646 360 644L372 665H-19Z', '#789549');
-  shape(ctx, 'M805-17C783 53 826 99 847 181C858 226 816 255 810 315C801 383 875 409 861 470C855 500 825 514 838 553C856 602 894 634 890 665H1034V-17Z', '#8ba258');
-  shape(ctx, 'M914-31C887 28 937 99 910 145C881 194 863 233 895 268C951 335 899 379 885 433C860 487 934 521 965 568C983 597 946 645 961 670H1033V-31Z', '#698950');
-  shape(ctx, 'M117 310C147 265 193 273 253 267C327 260 371 237 415 251C455 262 461 283 494 290C564 306 624 190 695 199C753 204 798 273 775 335C753 401 719 410 745 459C794 556 736 587 682 589C624 592 569 560 523 586C468 616 409 582 377 533C350 492 293 504 262 473C226 437 251 406 205 394C154 379 108 368 117 310Z', '#d5dc9d8c');
-  shape(ctx, 'M-20 321C54 306 63 275 111 283C146 289 166 318 154 350C129 409 71 420 88 474C101 514 117 528 81 556C40 567 7 548-20 555Z', '#a1b16c');
-  drawContourLines(ctx);
-  drawTerrainTexture(ctx, random);
-  drawPaths(ctx);
-  paintTrees(ctx, random);
-  drawRiver(ctx);
-  drawCampusBuildings(ctx);
-  drawTennisCourt(ctx, pins['tennis-1'].x * width, pins['tennis-1'].y * height, ['#a85f4c', '#c78766']);
-  drawTennisCourt(ctx, pins['tennis-2'].x * width, pins['tennis-2'].y * height, ['#a85f4c', '#c78766']);
-  drawMultiCourt(ctx);
+  drawTerrain(ctx);
+  drawRoads(ctx);
+  drawPlanting(ctx);
+  drawBuildings(ctx);
+
+  // These smaller physical courts are visible for wayfinding. Booking inventory is separate.
+  drawMinorCourt(ctx, 87, 460, 1.18, 42, 22);
+  drawMinorCourt(ctx, 582, 489, 1.03);
+  drawMinorCourt(ctx, 814, 483, 0.19);
+  drawMinorCourt(ctx, 832, 302, 0.24);
+
   drawStadium(ctx);
+  drawTennis(ctx, 'tennis-1');
+  drawTennis(ctx, 'tennis-2');
+  drawMulti(ctx);
 }

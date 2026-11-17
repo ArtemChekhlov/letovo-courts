@@ -7,13 +7,16 @@ export const VENUES = [
   { id: 'multi', name: 'Универсальная площадка', sport: 'Баскетбол · Волейбол', detail: 'Открытая площадка для баскетбола и волейбола' },
 ];
 
-export const HOURS = Array.from({ length: 12 }, (_, index) => index + 9);
+export const OPEN_MINUTE = 9 * 60;
+export const CLOSE_MINUTE = 21 * 60;
+export const MINUTE_MS = 60_000;
 
 export const TEAMS = [
-  { id: 'lime', name: 'Лайм', color: '#bbdd59' },
-  { id: 'sky', name: 'Голубой', color: '#7cbbd8' },
-  { id: 'amber', name: 'Янтарный', color: '#e9a94d' },
-  { id: 'lilac', name: 'Сиреневый', color: '#b49bdf' },
+  { id: 'bears', name: 'Медведи', color: '#84cba4' },
+  { id: 'wolves', name: 'Волки', color: '#80b8f1' },
+  { id: 'eagles', name: 'Орлы', color: '#b99ce8' },
+  { id: 'tigers', name: 'Тигры', color: '#f1a071' },
+  { id: 'leopards', name: 'Леопарды', color: '#d4d77a' },
 ];
 
 const dateFormatter = new Intl.DateTimeFormat('en-CA', {
@@ -57,10 +60,6 @@ export function weeklyStreak(playedDates, currentDate = today()) {
   return streak;
 }
 
-export function slotStartsAt(date, hour) {
-  return Date.parse(`${date}T${String(hour).padStart(2, '0')}:00:00+03:00`);
-}
-
-export function slotEndsAt(date, hour) {
-  return slotStartsAt(date, hour) + 60 * 60 * 1000;
+export function timeAt(date, minute) {
+  return Date.parse(`${date}T00:00:00+03:00`) + minute * MINUTE_MS;
 }

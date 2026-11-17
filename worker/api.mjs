@@ -1,15 +1,22 @@
-import { HOURS, TEAMS, VENUES, isDateKey, moveDate, slotStartsAt, today, weekStart, weeklyStreak } from "../public/domain.mjs";
+import { CLOSE_MINUTE, OPEN_MINUTE, TEAMS, VENUES, isDateKey, moveDate, timeAt, today, weekStart, weeklyStreak } from "../public/domain.mjs";
 
 const encoder = new TextEncoder();
 const telegramPublicKey = "e7bf03a2fa4602af4580703d88dda5bb59f32ed8b02a56c187fe7d34caed242d";
 const telegramMaxAge = 12 * 60 * 60;
 const clockSkew = 60;
-const hourMs = 60 * 60 * 1000;
 const venueNames = new Map(VENUES.map(({ id, name }) => [id, name]));
 const teamIds = new Set(TEAMS.map(({ id }) => id));
+const bookingConflicts = {
+  booking_venue_overlap: "Эта площадка уже занята в выбранное время.",
+  booking_player_overlap: "У тебя уже есть бронь или подтверждённая игра, которая пересекается с этим временем.",
+  booking_guest_overlap: "У этого игрока уже есть бронь или подтверждённая игра, которая пересекается по времени.",
+};
 
 const whenRussian = new Intl.DateTimeFormat("ru-RU", {
   day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Moscow",
+});
+const joinTimeRussian = new Intl.DateTimeFormat("ru-RU", {
+  hour: "2-digit", minute: "2-digit", timeZone: "Europe/Moscow",
 });
 
 class RequestError extends Error {
@@ -134,7 +141,7 @@ async function state(db, id, date, now) {
       LEFT JOIN attendance a ON a.booking_id = b.id AND a.user_id = ?
       LEFT JOIN friendships f ON f.user_a = min(b.host_id, ?) AND f.user_b = max(b.host_id, ?) AND f.status = 'accepted'
       WHERE b.date = ? OR b.host_id = ? OR mine.status = 'accepted'
-      ORDER BY b.date, b.hour, b.venue_id`, id, id, id, id, date, id),
+      ORDER BY b.date, b.start_minute, b.venue_id`, id, id, id, id, date, id),
     statement(db, `SELECT j.booking_id, p.id, p.name, p.username, p.photo, p.team
       FROM join_requests j JOIN users p ON j.user_id = p.id JOIN bookings b ON j.booking_id = b.id
       WHERE j.status = 'accepted' AND b.visibility = 'open' AND (b.date = ? OR b.host_id = ? OR EXISTS (
@@ -144,10 +151,10 @@ async function state(db, id, date, now) {
         CASE WHEN f.status = 'accepted' THEN 'accepted' WHEN f.requested_by = ? THEN 'outgoing' ELSE 'incoming' END status
       FROM friendships f JOIN users p ON p.id = CASE WHEN f.user_a = ? THEN f.user_b ELSE f.user_a END
       WHERE f.user_a = ? OR f.user_b = ? ORDER BY p.name, p.id`, id, id, id, id),
-    statement(db, `SELECT j.id request_id, j.booking_id, b.venue_id, b.date, b.hour, p.id, p.name, p.username, p.photo, p.team
+    statement(db, `SELECT j.id request_id, j.booking_id, b.venue_id, b.date, b.start_minute, b.end_minute, p.id, p.name, p.username, p.photo, p.team
       FROM join_requests j JOIN bookings b ON b.id = j.booking_id JOIN users p ON p.id = j.user_id
       WHERE b.host_id = ? AND b.starts_at > ? AND b.visibility = 'open' AND j.status = 'pending'
-      ORDER BY b.date, b.hour, p.name, p.id`, id, now),
+      ORDER BY b.date, b.start_minute, p.name, p.id`, id, now),
     statement(db, `SELECT DISTINCT b.date FROM attendance a JOIN bookings b ON b.id = a.booking_id
       WHERE a.user_id = ?`, id),
   ]);
@@ -161,7 +168,10 @@ async function state(db, id, date, now) {
 
   const allBookings = bookings.results.map((row) => {
     const isMine = row.host_id === id;
-    const base = { id: row.id, venueId: row.venue_id, date: row.date, hour: row.hour, visibility: row.visibility };
+    const base = {
+      id: row.id, venueId: row.venue_id, date: row.date,
+      startMinute: row.start_minute, endMinute: row.end_minute, visibility: row.visibility,
+    };
     if (!isMine && row.visibility === "closed") return { ...base, relation: "other" };
     return {
       ...base,
@@ -188,7 +198,8 @@ async function state(db, id, date, now) {
     mine: allBookings.filter((booking) => booking.relation === "mine" || booking.myRequest === "accepted"),
     friends: friends.results.map((row) => ({ ...person(row), status: row.status })),
     requests: requests.results.map((row) => ({
-      id: row.request_id, bookingId: row.booking_id, venueId: row.venue_id, date: row.date, hour: row.hour, person: person(row),
+      id: row.request_id, bookingId: row.booking_id, venueId: row.venue_id, date: row.date,
+      startMinute: row.start_minute, endMinute: row.end_minute, person: person(row),
     })),
   };
 }
@@ -199,21 +210,25 @@ function requiredId(value) {
 }
 
 async function createBooking(db, id, date, data, now) {
-  const { venueId, hour, visibility } = data;
-  if (!venueNames.has(venueId) || !HOURS.includes(hour) || !["open", "closed"].includes(visibility)) {
-    throw new RequestError(400, "Выбери площадку, время и тип брони.");
+  const { venueId, startMinute, endMinute, visibility } = data;
+  if (!venueNames.has(venueId) || !["open", "closed"].includes(visibility)) {
+    throw new RequestError(400, "Выбери площадку и тип брони.");
   }
-  const starts = slotStartsAt(date, hour);
+  if (!Number.isInteger(startMinute) || !Number.isInteger(endMinute)
+      || startMinute < OPEN_MINUTE || endMinute > CLOSE_MINUTE || startMinute >= endMinute) {
+    throw new RequestError(400, "Выбери время начала и конца между 09:00 и 21:00. Конец должен быть позже начала.");
+  }
+  const starts = timeAt(date, startMinute);
   if (starts <= now) throw new RequestError(409, "Это время уже прошло.");
 
-  const created = await statement(db, `INSERT INTO bookings (id, venue_id, date, hour, starts_at, visibility, host_id)
-    VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (date, venue_id, hour) DO NOTHING RETURNING id`,
-    crypto.randomUUID(), venueId, date, hour, starts, visibility, id).first();
-  if (created) return;
-  const existing = await statement(db, `SELECT host_id, visibility FROM bookings WHERE venue_id = ? AND date = ? AND hour = ?`,
-    venueId, date, hour).first();
-  if (existing?.host_id === id && existing.visibility === visibility) return;
-  throw new RequestError(409, "На это время площадка уже занята.");
+  await statement(db, `WITH desired (id, venue_id, date, start_minute, end_minute, starts_at, ends_at, visibility, host_id)
+    AS (VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?))
+    INSERT INTO bookings (id, venue_id, date, start_minute, end_minute, starts_at, ends_at, visibility, host_id)
+    SELECT d.* FROM desired d WHERE NOT EXISTS (
+      SELECT 1 FROM bookings b WHERE b.venue_id = d.venue_id AND b.date = d.date
+        AND b.start_minute = d.start_minute AND b.end_minute = d.end_minute
+        AND b.visibility = d.visibility AND b.host_id = d.host_id
+    )`, crypto.randomUUID(), venueId, date, startMinute, endMinute, starts, timeAt(date, endMinute), visibility, id).run();
 }
 
 async function cancelBooking(db, id, data, now) {
@@ -230,7 +245,7 @@ async function requestJoin(db, id, data, now) {
   const created = await statement(db, `INSERT INTO join_requests (id, booking_id, user_id, status)
     SELECT ?, id, ?, 'pending' FROM bookings WHERE id = ? AND visibility = 'open' AND host_id <> ? AND starts_at > ?
     ON CONFLICT (booking_id, user_id) DO NOTHING RETURNING id`, crypto.randomUUID(), id, bookingId, id, now).first();
-  if (created) return;
+  if (created) return { id: created.id, status: "pending" };
   const existing = await statement(db, `SELECT status FROM join_requests WHERE booking_id = ? AND user_id = ?`, bookingId, id).first();
   if (existing && existing.status !== "declined") return;
   const message = existing ? "Хозяин брони отклонил заявку." : "К этой брони уже нельзя присоединиться.";
@@ -241,10 +256,14 @@ async function reviewJoin(db, id, data, now) {
   const requestId = requiredId(data.requestId);
   if (typeof data.accept !== "boolean") throw new RequestError(400, "Укажи, принимаешь ли ты заявку.");
   const decision = data.accept ? "accepted" : "declined";
-  const reviewed = await statement(db, `UPDATE join_requests SET status = ? WHERE id = ? AND status IN ('pending', ?)
+  const reviewed = await statement(db, `UPDATE join_requests SET status = ? WHERE id = ? AND status = 'pending'
     AND EXISTS (SELECT 1 FROM bookings b WHERE b.id = join_requests.booking_id AND b.host_id = ?
-      AND b.starts_at > ? AND b.visibility = 'open') RETURNING id`, decision, requestId, decision, id, now).first();
-  if (!reviewed) throw new RequestError(409, "Эта заявка больше недоступна.");
+      AND b.starts_at > ? AND b.visibility = 'open') RETURNING id, status`, decision, requestId, id, now).first();
+  if (reviewed) return { status: reviewed.status, notice: reviewed };
+  const previous = await statement(db, `SELECT j.status FROM join_requests j JOIN bookings b ON b.id = j.booking_id
+    WHERE j.id = ? AND j.status <> 'pending' AND b.host_id = ? AND b.visibility = 'open'`, requestId, id).first();
+  if (previous) return { status: previous.status, notice: null };
+  throw new RequestError(409, "Эта заявка больше недоступна.");
 }
 
 async function addFriend(db, id, data) {
@@ -283,10 +302,10 @@ async function removeFriend(db, id, data) {
 async function markPlayed(db, id, data, now) {
   const bookingId = requiredId(data.bookingId);
   const played = await statement(db, `INSERT INTO attendance (booking_id, user_id)
-    SELECT b.id, ? FROM bookings b WHERE b.id = ? AND b.starts_at <= ? AND (b.host_id = ? OR EXISTS (
+    SELECT b.id, ? FROM bookings b WHERE b.id = ? AND b.ends_at <= ? AND (b.host_id = ? OR EXISTS (
       SELECT 1 FROM join_requests j WHERE j.booking_id = b.id AND j.user_id = ? AND j.status = 'accepted'))
     ON CONFLICT (booking_id, user_id) DO UPDATE SET user_id = excluded.user_id RETURNING booking_id`,
-    id, bookingId, now - hourMs, id, id).first();
+    id, bookingId, now, id, id).first();
   if (!played) throw new RequestError(409, "Можно отметить только своё закончившееся занятие.");
 }
 
@@ -303,7 +322,11 @@ async function performAction(db, id, date, action, data, now) {
     case "book": return createBooking(db, id, date, data, now);
     case "cancel": return cancelBooking(db, id, data, now);
     case "join": return requestJoin(db, id, data, now);
-    case "reviewJoin": return reviewJoin(db, id, data, now);
+    case "reviewJoin": {
+      const { status, notice } = await reviewJoin(db, id, data, now);
+      if ((status === "accepted") !== data.accept) throw new RequestError(409, "На эту заявку уже ответили.");
+      return notice;
+    }
     case "addFriend": return addFriend(db, id, data);
     case "reviewFriend": return reviewFriend(db, id, data);
     case "removeFriend": return removeFriend(db, id, data);
@@ -341,7 +364,12 @@ function reply(body, status = 200) {
   return Response.json(body, { status, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } });
 }
 
-export async function handleApi(request, env) {
+function bookingConflictMessage(error) {
+  const detail = `${error?.message ?? ""} ${error?.cause?.message ?? ""}`;
+  return Object.entries(bookingConflicts).find(([code]) => detail.includes(code))?.[1];
+}
+
+export async function handleApi(request, env, ctx) {
   try {
     const path = new URL(request.url).pathname;
     if (!["/api/state", "/api/action"].includes(path)) throw new RequestError(404, "Такого адреса нет.");
@@ -361,28 +389,86 @@ export async function handleApi(request, env) {
     if (path === "/api/action") {
       const data = body.data ?? {};
       if (typeof data !== "object" || Array.isArray(data)) throw new RequestError(400, "Неверный формат действия.");
-      await performAction(env.DB, user.id, date, body.action, data, now);
+      const notice = await performAction(env.DB, user.id, date, body.action, data, now);
+      await dispatchJoinNotice(env, notice, ctx);
     }
-    return reply(await state(env.DB, user.id, date, now));
+    return reply({
+      ...await state(env.DB, user.id, date, now),
+      botAvailable: Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_WEBHOOK_SECRET),
+      remindersAvailable: Boolean(env.TELEGRAM_BOT_TOKEN && env.REMINDERS_ENABLED === "1"),
+    });
   } catch (error) {
     if (error instanceof RequestError) return reply({ error: error.message }, error.status);
+    const conflict = bookingConflictMessage(error);
+    if (conflict) return reply({ error: conflict }, 409);
     // Avoid logging request data or credentials from upstream exceptions.
     console.error("Booking API failed", error?.name ?? "Error");
     return reply({ error: "Не удалось обработать запрос. Попробуй ещё раз." }, 500);
   }
 }
 
-export async function sendBotMessage(env, chatId, message, options = {}) {
+export async function callTelegramBotApi(env, method, input) {
   const token = String(env.TELEGRAM_BOT_TOKEN ?? "").trim();
   if (!/^\d+:[a-z0-9_-]+$/i.test(token)) throw new Error("Telegram bot token is missing or invalid");
-  const response = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+  const response = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ ...options, chat_id: chatId, text: message }),
+    body: JSON.stringify(input),
     signal: AbortSignal.timeout(10_000),
   });
   const payload = await response.json();
   return { ...payload, ok: response.ok && payload.ok === true, error_code: payload.error_code ?? response.status };
+}
+
+export function sendBotMessage(env, chatId, message, options = {}) {
+  return callTelegramBotApi(env, "sendMessage", { ...options, chat_id: chatId, text: message });
+}
+
+async function sendJoinNotice(env, { id, status }) {
+  const row = await statement(env.DB, `SELECT j.user_id, j.status, p.name, b.host_id, b.venue_id, b.starts_at, b.ends_at
+    FROM join_requests j JOIN bookings b ON b.id = j.booking_id JOIN users p ON p.id = j.user_id
+    WHERE j.id = ? AND j.status = ? AND b.visibility = 'open'`, id, status).first();
+  if (!row) return;
+  const venue = venueNames.get(row.venue_id) ?? "Спортивная площадка";
+  const where = `${venue} · ${whenRussian.format(row.starts_at)}–${joinTimeRussian.format(row.ends_at)} (МСК).`;
+  let result;
+  if (status === "pending") {
+    const canReviewHere = Boolean(env.TELEGRAM_WEBHOOK_SECRET);
+    const buttons = [[
+      { text: "Принять", callback_data: `join:a:${id}` },
+      { text: "Отклонить", callback_data: `join:d:${id}` },
+    ]];
+    result = await sendBotMessage(env, row.host_id,
+      `${row.name} хочет присоединиться к твоей игре.\n${where}${canReviewHere ? "" : "\nОтветь на заявку в приложении."}`,
+      canReviewHere ? { reply_markup: { inline_keyboard: buttons } } : {});
+  } else {
+    const decision = status === "accepted" ? "приняли" : "отклонили";
+    result = await sendBotMessage(env, row.user_id, `Твою заявку на игру ${decision}.\n${where}`);
+  }
+  // Telegram rejects delivery when the user has not started or has blocked the bot.
+  if (!result.ok && result.error_code !== 403) console.warn("Telegram join notice rejected", result.error_code);
+}
+
+async function dispatchJoinNotice(env, notice, ctx) {
+  if (!notice || !env.TELEGRAM_BOT_TOKEN) return;
+  const delivery = sendJoinNotice(env, notice).catch((error) => console.warn("Telegram join notice failed", error?.name));
+  if (typeof ctx?.waitUntil === "function") ctx.waitUntil(delivery);
+  else await delivery;
+}
+
+export async function reviewJoinFromBot(env, userId, requestId, accept, ctx) {
+  try {
+    const { status, notice } = await reviewJoin(env.DB, userId, { requestId, accept }, Date.now());
+    await dispatchJoinNotice(env, notice, ctx);
+    const decision = status === "accepted" ? "принята" : "отклонена";
+    return { ok: true, text: `Заявка ${notice ? "" : "уже "}${decision}.` };
+  } catch (error) {
+    if (error instanceof RequestError) return { ok: false, text: error.message };
+    const conflict = bookingConflictMessage(error);
+    if (conflict) return { ok: false, text: conflict };
+    console.error("Telegram join review failed", error?.name);
+    return { ok: false, text: "Не удалось ответить на заявку. Попробуй ещё раз." };
+  }
 }
 
 export async function sendReminders(env, now = Date.now()) {

@@ -9,3 +9,6 @@ database_id = "PASTE_D1_DATABASE_ID"
 
 [triggers]
 crons = ["* * * * *"]
+
+[vars]
+REMINDERS_ENABLED = "1"
