@@ -20,8 +20,11 @@ function nextId(db, prefix) {
   return `${prefix}-${db.sequence}`;
 }
 
-function createBooking(db, venueId, date, startMinute, endMinute, visibility, hostId) {
-  const booking = { id: nextId(db, 'booking'), venueId, date, startMinute, endMinute, visibility, hostId, requests: [], playedBy: [] };
+function createBooking(db, venueId, date, startMinute, endMinute, visibility, hostId, maxParticipants) {
+  const booking = {
+    id: nextId(db, 'booking'), venueId, date, startMinute, endMinute, visibility, hostId, maxParticipants,
+    requests: [], playedBy: [],
+  };
   db.bookings.push(booking);
   return booking;
 }
@@ -39,35 +42,35 @@ function seedDemo(startDate) {
     bookings: [],
   };
   const examples = [
-    ['stadium', 555, 600, 'open', '104', '106'],
-    ['stadium', 660, 710, 'open', '101', '102'],
-    ['stadium', 720, 795, 'closed', '105'],
-    ['stadium', 1110, 1155, 'open', '101', '102'],
-    ['tennis-1', 780, 840, 'open', '102', '101'],
-    ['tennis-1', 1020, 1065, 'closed', '103'],
-    ['tennis-2', 720, 765, 'closed', '102'],
-    ['tennis-2', 990, 1050, 'open', '106'],
-    ['multi', 735, 780, 'open', '106', '103'],
-    ['multi', 960, 1020, 'open', '101'],
-    ['multi', 1200, 1245, 'closed', '104'],
+    ['stadium', 555, 600, 'open', '104', 8, '106'],
+    ['stadium', 660, 710, 'open', '101', 2, '102'],
+    ['stadium', 720, 795, 'closed', '105', 12],
+    ['stadium', 1110, 1155, 'open', '101', 10, '102'],
+    ['tennis-1', 780, 840, 'open', '102', 4, '101'],
+    ['tennis-1', 1020, 1065, 'closed', '103', 2],
+    ['tennis-2', 720, 765, 'closed', '102', 2],
+    ['tennis-2', 990, 1050, 'open', '106', 1],
+    ['multi', 735, 780, 'open', '106', 8, '103'],
+    ['multi', 960, 1020, 'open', '101', 6],
+    ['multi', 1200, 1245, 'closed', '104', 6],
   ];
   for (let offset = 0; offset < 5; offset += 1) {
     const date = moveDate(startDate, offset);
     const shift = (offset % 2) * 15;
-    for (const [venueId, startMinute, endMinute, visibility, host, player] of examples) {
-      const booking = createBooking(db, venueId, date, startMinute + shift, endMinute + shift, visibility, host);
+    for (const [venueId, startMinute, endMinute, visibility, host, maxParticipants, player] of examples) {
+      const booking = createBooking(db, venueId, date, startMinute + shift, endMinute + shift, visibility, host, maxParticipants);
       if (player) createRequest(db, booking, player, 'accepted');
     }
   }
   const tomorrow = moveDate(startDate, 1);
-  const own = createBooking(db, 'multi', tomorrow, 1080, 1140, 'open', SELF);
+  const own = createBooking(db, 'multi', tomorrow, 1080, 1140, 'open', SELF, 2);
   createRequest(db, own, '104');
-  const accepted = createBooking(db, 'tennis-2', tomorrow, 1170, 1230, 'open', '102');
+  const accepted = createBooking(db, 'tennis-2', tomorrow, 1170, 1230, 'open', '102', 2);
   createRequest(db, accepted, SELF, 'accepted');
-  createBooking(db, 'tennis-2', moveDate(startDate, -1), 1020, 1080, 'closed', SELF);
+  createBooking(db, 'tennis-2', moveDate(startDate, -1), 1020, 1080, 'closed', SELF, 2);
   const monday = weekStart(startDate);
   for (let ago = 1; ago <= 3; ago += 1) {
-    const booking = createBooking(db, 'stadium', moveDate(monday, -7 * ago + 2), 1020, 1080, 'open', SELF);
+    const booking = createBooking(db, 'stadium', moveDate(monday, -7 * ago + 2), 1020, 1080, 'open', SELF, 10);
     booking.playedBy.push(SELF);
   }
   return db;
@@ -135,6 +138,14 @@ function hasPersonalOverlap(db, interval, playerId) {
   return db.bookings.some((booking) => booking.id !== interval.id && overlaps(booking, interval) && canPlay(booking, playerId));
 }
 
+function acceptedRequests(booking) {
+  return booking.requests.filter(({ status }) => status === 'accepted');
+}
+
+function isFull(booking) {
+  return booking.maxParticipants != null && 1 + acceptedRequests(booking).length >= booking.maxParticipants;
+}
+
 function visibleBooking(db, booking) {
   const { id, venueId, date, startMinute, endMinute, visibility, hostId, requests, playedBy } = booking;
   const owns = hostId === SELF;
@@ -143,7 +154,9 @@ function visibleBooking(db, booking) {
   const result = { id, venueId, date, startMinute, endMinute, visibility, relation };
   if (canView) {
     result.host = person(db, hostId);
-    result.participants = requests.filter(({ status }) => status === 'accepted').map(({ userId }) => person(db, userId));
+    result.participants = acceptedRequests(booking).map(({ userId }) => person(db, userId));
+    result.maxParticipants = booking.maxParticipants ?? null;
+    result.participantCount = 1 + result.participants.length;
     const myRequest = requests.find(({ userId }) => userId === SELF);
     if (myRequest) result.myRequest = myRequest.status;
     if (canPlay(booking)) result.played = playedBy.includes(SELF);
@@ -175,10 +188,24 @@ function readState(db, date, currentDate, now) {
     }));
   });
   const friends = Object.entries(db.friends).map(([id, status]) => ({ ...person(db, id), status }));
+  const friendGames = db.bookings
+    .filter((booking) =>
+      booking.visibility === 'open' &&
+      booking.hostId !== SELF &&
+      db.friends[booking.hostId] === 'accepted' &&
+      timeAt(booking.date, booking.startMinute) > now &&
+      !booking.requests.some(({ userId }) => userId === SELF) &&
+      !isFull(booking) &&
+      !mine.some((visit) => overlaps(visit, booking))
+    )
+    .sort(sortByDateThenStart)
+    .slice(0, 4)
+    .map((booking) => visibleBooking(db, booking));
   return {
     profile,
     bookings: bookings.map((booking) => visibleBooking(db, booking)),
     friends,
+    friendGames,
     requests,
     mine: mine.map((booking) => visibleBooking(db, booking)),
   };
@@ -207,19 +234,22 @@ function profileNamePart(value, label) {
 function mutate(db, date, action, data, now) {
   switch (action) {
     case 'book': {
-      const { venueId, startMinute, endMinute, visibility } = data;
+      const { venueId, startMinute, endMinute, visibility, maxParticipants } = data;
       if (!VENUES.some(({ id }) => id === venueId)) throw new Error('Выбери площадку.');
       if (!Number.isInteger(startMinute) || !Number.isInteger(endMinute) || startMinute < OPEN_MINUTE || endMinute > CLOSE_MINUTE || endMinute <= startMinute) {
         throw new Error('Выбери время начала и конца между 09:00 и 21:00.');
       }
       if (visibility !== 'open' && visibility !== 'closed') throw new Error('Выбери тип брони.');
+      if (!Number.isInteger(maxParticipants) || maxParticipants < 1 || maxParticipants > 100) {
+        throw new Error('Укажи целое число игроков от 1 до 100, включая себя.');
+      }
       const interval = { date, startMinute, endMinute };
       requireUpcoming(interval, now);
       if (db.bookings.some((booking) => booking.venueId === venueId && overlaps(booking, interval))) {
         throw new Error('Площадка уже занята в это время.');
       }
       if (hasPersonalOverlap(db, interval, SELF)) throw new Error('У тебя уже есть игра в это время.');
-      createBooking(db, venueId, date, startMinute, endMinute, visibility, SELF);
+      createBooking(db, venueId, date, startMinute, endMinute, visibility, SELF, maxParticipants);
       return;
     }
     case 'cancel': {
@@ -234,6 +264,7 @@ function mutate(db, date, action, data, now) {
       if (booking.visibility !== 'open' || booking.hostId === SELF) throw new Error('К этой игре нельзя присоединиться.');
       requireUpcoming(booking, now);
       if (booking.requests.some(({ userId }) => userId === SELF)) return;
+      if (isFull(booking)) throw new Error('Свободных мест в игре нет.');
       createRequest(db, booking, SELF);
       return;
     }
@@ -244,6 +275,7 @@ function mutate(db, date, action, data, now) {
       const request = booking.requests.find(({ id }) => id === data.requestId);
       if (request.status !== 'pending') return;
       if (typeof data.accept !== 'boolean') throw new Error('Выбери ответ на заявку.');
+      if (data.accept && isFull(booking)) throw new Error('Свободных мест в игре нет.');
       if (data.accept && hasPersonalOverlap(db, booking, request.userId)) throw new Error('У игрока уже есть игра в это время.');
       request.status = data.accept ? 'accepted' : 'declined';
       return;

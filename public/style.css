@@ -156,6 +156,13 @@ button.slot:not(:disabled):hover{border-color:#799e81}
 .friend-form{display:flex;gap:8px}
 .friend-form input{min-width:0;width:100%;color:var(--text);border:1px solid #ffffff26;background:#14231b;border-radius:10px;padding:8px 10px;min-height:44px;font-size:16px}
 .friend-form input::placeholder{color:#aabcac}
+.friend-game{display:grid;gap:10px;border:1px solid #ffffff22;border-radius:12px;padding:12px;background:#18291f}
+.friend-game-head,.friend-game-actions{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.friend-game-head{align-items:start}
+.friend-game-head h3{font:800 15px/1.2 var(--head);margin-bottom:4px}
+.friend-game-head p{color:#cfddd0;font-size:12px;font-variant-numeric:tabular-nums}
+.friend-game-head > small{color:#d6f0bd;text-align:right;max-width:115px;flex:none}
+.friend-game-actions .action{flex:none}
 .team-options,.visibility-options{display:flex;gap:6px;flex-wrap:wrap}
 .team-options button{color:var(--text);min-height:44px;background:#17271d;border:1px solid #ffffff1c;border-radius:9px;padding:7px 10px;display:flex;gap:6px;align-items:center;font-size:12px;font-weight:800}
 .team-options button[aria-pressed=true]{border-color:#d5efa5}
@@ -195,6 +202,9 @@ dialog::backdrop{background:#0c180fc2}
 .time-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
 .time-fields label{display:grid;align-content:start;gap:6px;color:#364f3c;font-size:12px;font-weight:800}
 .time-fields input{width:100%;min-width:0;min-height:44px;padding:7px 9px;border:1px solid #9cb29d;border-radius:10px;background:#fff;color:var(--ink);font-size:16px;font-variant-numeric:tabular-nums}
+.capacity-field{display:flex;align-items:center;justify-content:space-between;gap:10px;color:#364f3c;font-size:13px;font-weight:800}
+.capacity-field input{width:85px;min-height:44px;padding:7px 9px;border:1px solid #9cb29d;border-radius:10px;background:#fff;color:var(--ink);font-size:16px}
+#capacity-hint{margin-top:-7px}
 @media(min-width:1060px){.map-card{max-height:577px}.layout{grid-template-columns:minmax(0,2.25fr) minmax(365px,1fr)}}
 @media(max-width:1059px){
   :root{--gutter:26px}

@@ -10,6 +10,7 @@ const bookingConflicts = {
   booking_venue_overlap: "Эта площадка уже занята в выбранное время.",
   booking_player_overlap: "У тебя уже есть бронь или подтверждённая игра, которая пересекается с этим временем.",
   booking_guest_overlap: "У этого игрока уже есть бронь или подтверждённая игра, которая пересекается по времени.",
+  booking_capacity_full: "Свободных мест на эту игру уже нет.",
 };
 
 const whenRussian = new Intl.DateTimeFormat("ru-RU", {
@@ -138,23 +139,41 @@ function person(row) {
   };
 }
 
+const friendGameCandidates = `WITH viewer (id, now) AS (VALUES (?, ?)), friend_games AS (
+  SELECT b.id FROM viewer v
+  JOIN friendships f ON f.status = 'accepted' AND (f.user_a = v.id OR f.user_b = v.id)
+  JOIN bookings b ON b.host_id = CASE WHEN f.user_a = v.id THEN f.user_b ELSE f.user_a END
+  JOIN booking_capacity c ON c.booking_id = b.id
+  WHERE b.visibility = 'open' AND b.starts_at > v.now
+    AND (c.max_participants IS NULL OR c.participant_count < c.max_participants)
+    AND NOT EXISTS (SELECT 1 FROM join_requests j WHERE j.booking_id = b.id AND j.user_id = v.id)
+    AND NOT EXISTS (SELECT 1 FROM confirmed_participation h WHERE h.user_id = v.id AND h.date = b.date
+      AND h.start_minute < b.end_minute AND h.end_minute > b.start_minute)
+  ORDER BY b.starts_at, b.venue_id, b.id LIMIT 4
+)`;
+
 async function state(db, id, date, now) {
   const [users, bookings, members, friends, requests, attendance] = await db.batch([
     statement(db, `SELECT id, first_name, last_name, username, photo, team, reminders FROM users WHERE id = ?`, id),
-    statement(db, `SELECT b.*, p.first_name host_first_name, p.last_name host_last_name,
+    statement(db, `${friendGameCandidates}
+      SELECT b.*, c.participant_count, g.id IS NOT NULL is_friend_game,
+        p.first_name host_first_name, p.last_name host_last_name,
         p.username host_username, p.photo host_photo, p.team host_team,
         mine.status my_request, a.booking_id IS NOT NULL played, f.status IS NOT NULL is_friend
       FROM bookings b JOIN users p ON b.host_id = p.id
+      JOIN booking_capacity c ON c.booking_id = b.id
+      LEFT JOIN friend_games g ON g.id = b.id
       LEFT JOIN join_requests mine ON mine.booking_id = b.id AND mine.user_id = ?
       LEFT JOIN attendance a ON a.booking_id = b.id AND a.user_id = ?
       LEFT JOIN friendships f ON f.user_a = min(b.host_id, ?) AND f.user_b = max(b.host_id, ?) AND f.status = 'accepted'
-      WHERE b.date = ? OR b.host_id = ? OR mine.status = 'accepted'
-      ORDER BY b.date, b.start_minute, b.venue_id`, id, id, id, id, date, id),
-    statement(db, `SELECT j.booking_id, p.id, p.first_name, p.last_name, p.username, p.photo, p.team
+      WHERE b.date = ? OR b.host_id = ? OR mine.status = 'accepted' OR g.id IS NOT NULL
+      ORDER BY b.date, b.start_minute, b.venue_id, b.id`, id, now, id, id, id, id, date, id),
+    statement(db, `${friendGameCandidates}
+      SELECT j.booking_id, p.id, p.first_name, p.last_name, p.username, p.photo, p.team
       FROM join_requests j JOIN users p ON j.user_id = p.id JOIN bookings b ON j.booking_id = b.id
-      WHERE j.status = 'accepted' AND b.visibility = 'open' AND (b.date = ? OR b.host_id = ? OR EXISTS (
+      WHERE j.status = 'accepted' AND b.visibility = 'open' AND (b.date = ? OR b.host_id = ? OR b.id IN (SELECT id FROM friend_games) OR EXISTS (
         SELECT 1 FROM join_requests mine WHERE mine.booking_id = b.id AND mine.user_id = ? AND mine.status = 'accepted'))
-      ORDER BY coalesce(p.first_name, p.username, ''), p.last_name, p.id`, date, id, id),
+      ORDER BY coalesce(p.first_name, p.username, ''), p.last_name, p.id`, id, now, date, id, id),
     statement(db, `SELECT p.id, p.first_name, p.last_name, p.username, p.photo, p.team,
         CASE WHEN f.status = 'accepted' THEN 'accepted' WHEN f.requested_by = ? THEN 'outgoing' ELSE 'incoming' END status
       FROM friendships f JOIN users p ON p.id = CASE WHEN f.user_a = ? THEN f.user_b ELSE f.user_a END
@@ -185,6 +204,8 @@ async function state(db, id, date, now) {
     return {
       ...base,
       relation: isMine ? "mine" : row.is_friend ? "friend" : "other",
+      maxParticipants: row.max_participants,
+      participantCount: row.participant_count,
       host: person({
         id: row.host_id, first_name: row.host_first_name, last_name: row.host_last_name,
         username: row.host_username, photo: row.host_photo, team: row.host_team,
@@ -196,6 +217,7 @@ async function state(db, id, date, now) {
   });
 
   const player = users.results[0];
+  const friendGameIds = new Set(bookings.results.filter((row) => row.is_friend_game).map((row) => row.id));
   const current = today(now);
   const start = weekStart(current);
   const playedDates = attendance.results.map((row) => row.date);
@@ -211,6 +233,7 @@ async function state(db, id, date, now) {
     },
     bookings: allBookings.filter((booking) => booking.date === date),
     mine: allBookings.filter((booking) => booking.relation === "mine" || booking.myRequest === "accepted"),
+    friendGames: allBookings.filter((booking) => friendGameIds.has(booking.id)),
     friends: friends.results.map((row) => ({ ...person(row), status: row.status })),
     requests: requests.results.map((row) => ({
       id: row.request_id, bookingId: row.booking_id, venueId: row.venue_id, date: row.date,
@@ -225,7 +248,7 @@ function requiredId(value) {
 }
 
 async function createBooking(db, id, date, data, now) {
-  const { venueId, startMinute, endMinute, visibility } = data;
+  const { venueId, startMinute, endMinute, visibility, maxParticipants } = data;
   if (!venueNames.has(venueId) || !["open", "closed"].includes(visibility)) {
     throw new RequestError(400, "Выбери площадку и тип брони.");
   }
@@ -233,17 +256,20 @@ async function createBooking(db, id, date, data, now) {
       || startMinute < OPEN_MINUTE || endMinute > CLOSE_MINUTE || startMinute >= endMinute) {
     throw new RequestError(400, "Выбери время начала и конца между 09:00 и 21:00. Конец должен быть позже начала.");
   }
+  if (!Number.isInteger(maxParticipants) || maxParticipants < 1 || maxParticipants > 100) {
+    throw new RequestError(400, "Укажи максимум участников от 1 до 100, включая себя.");
+  }
   const starts = timeAt(date, startMinute);
   if (starts <= now) throw new RequestError(409, "Это время уже прошло.");
 
-  await statement(db, `WITH desired (id, venue_id, date, start_minute, end_minute, starts_at, ends_at, visibility, host_id)
-    AS (VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?))
-    INSERT INTO bookings (id, venue_id, date, start_minute, end_minute, starts_at, ends_at, visibility, host_id)
+  await statement(db, `WITH desired (id, venue_id, date, start_minute, end_minute, starts_at, ends_at, visibility, host_id, max_participants)
+    AS (VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?))
+    INSERT INTO bookings (id, venue_id, date, start_minute, end_minute, starts_at, ends_at, visibility, host_id, max_participants)
     SELECT d.* FROM desired d WHERE NOT EXISTS (
       SELECT 1 FROM bookings b WHERE b.venue_id = d.venue_id AND b.date = d.date
         AND b.start_minute = d.start_minute AND b.end_minute = d.end_minute
-        AND b.visibility = d.visibility AND b.host_id = d.host_id
-    )`, crypto.randomUUID(), venueId, date, startMinute, endMinute, starts, timeAt(date, endMinute), visibility, id).run();
+        AND b.visibility = d.visibility AND b.host_id = d.host_id AND b.max_participants = d.max_participants
+    )`, crypto.randomUUID(), venueId, date, startMinute, endMinute, starts, timeAt(date, endMinute), visibility, id, maxParticipants).run();
 }
 
 async function cancelBooking(db, id, data, now) {

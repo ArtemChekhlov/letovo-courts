@@ -24,7 +24,7 @@ const venueFor = (id) => VENUES.find((venue) => venue.id === id);
 const teamFor = (id) => TEAMS.find((team) => team.id === id);
 const telegramHandle = (person) => person?.username ? `@${person.username}` : '';
 const requiresProfile = () => !isDemo && state.profile?.profileComplete === false;
-const blank = { profile: null, bookings: [], friends: [], requests: [], mine: [] };
+const blank = { profile: null, bookings: [], friends: [], friendGames: [], requests: [], mine: [] };
 
 let date = isDemo ? moveDate(today(), 1) : today();
 let venue = VENUES[0];
@@ -97,16 +97,31 @@ function dateLine(booking) {
   return `${longDate.format(toDate(booking.date))} · ${intervalText(booking)}`;
 }
 
+function seatsLeft(booking) {
+  return Number.isInteger(booking.maxParticipants) && Number.isInteger(booking.participantCount)
+    ? Math.max(0, booking.maxParticipants - booking.participantCount)
+    : null;
+}
+
+function placesText(booking) {
+  const left = seatsLeft(booking);
+  if (left === null) return '';
+  if (left === 0) return 'Мест нет';
+  return `${left} ${plural(left, ['свободное место', 'свободных места', 'свободных мест'])}`;
+}
+
 function bookingDisplay(booking) {
   if (!booking.id) return ['free', 'Свободно', '', 'add'];
+  const places = booking.visibility === 'open' ? placesText(booking) : '';
   if (booking.relation === 'mine') {
-    return ['mine', 'Твоя бронь', booking.visibility === 'open' ? 'Открытая игра' : 'Закрытая игра', 'check'];
+    return ['mine', 'Твоя бронь', places || (booking.visibility === 'open' ? 'Открытая игра' : 'Закрытая игра'), 'check'];
   }
   if (booking.visibility === 'closed') return ['closed', 'Закрытая бронь', 'Занято', 'lock'];
   const label = booking.relation === 'friend' ? 'Бронь друга' : 'Открытая игра';
-  const description = {
+  const requestStatus = {
     pending: 'Заявка отправлена', accepted: 'Ты в игре', declined: 'Заявка отклонена',
-  }[booking.myRequest] ?? (telegramHandle(booking.host) || booking.host?.name || '');
+  }[booking.myRequest];
+  const description = requestStatus ?? [telegramHandle(booking.host) || booking.host?.name, places].filter(Boolean).join(' · ');
   return [booking.relation === 'friend' ? 'friend' : 'open', label, description, 'chevron_right'];
 }
 
@@ -240,6 +255,13 @@ function renderMine() {
 }
 
 function renderFriends() {
+  const games = (state.friendGames ?? []).map((booking) => {
+    const place = venueFor(booking.venueId);
+    return `<article class="friend-game">
+      <div class="friend-game-head"><div><h3>${esc(place.name)}</h3><p>${dateLine(booking)}</p></div>${placesText(booking) ? `<small>${placesText(booking)}</small>` : ''}</div>
+      <div class="friend-game-actions">${personMarkup(booking.host)}<button class="action" type="button" data-action="join" data-id="${esc(booking.id)}">Подать заявку</button></div>
+    </article>`;
+  }).join('');
   const friends = state.friends.map((friend) => {
     const id = esc(friend.id);
     let buttons;
@@ -251,7 +273,9 @@ function renderFriends() {
       <span class="row-actions">${buttons}</span>
     </div>`;
   }).join('');
-  $('friends-content').innerHTML = `<section class="panel"><h2>Добавить друга</h2><form id="friend-form" class="friend-form">
+  $('friends-content').innerHTML = `<section class="panel"><h2>Ближайшие игры друзей</h2>
+    ${games || '<p class="hint">Пока нет открытых игр друзей, к которым можно присоединиться.</p>'}</section>
+  <section class="panel"><h2>Добавить друга</h2><form id="friend-form" class="friend-form">
     <input name="query" maxlength="64" required aria-label="Имя пользователя или ID в Telegram" placeholder="@имя или Telegram ID" spellcheck="false" autocapitalize="none">
     <button class="action" type="submit">${icon('add')} Добавить</button></form>
     <p class="hint">${isDemo ? 'В демо попробуй @demo_player_104.' : 'Друг должен хотя бы раз открыть приложение.'}</p>
@@ -400,6 +424,8 @@ function showBookingForm(freeEnd) {
         <label>Конец<input name="end" type="time" required step="60" value="${minuteText(initialEnd)}" aria-describedby="free-time"></label>
       </div>
       <p id="free-time" class="dialog-p">Свободно с ${minuteText(startMinute)} до ${minuteText(endMinute)} по Москве.</p>
+      <label class="capacity-field"><span>Максимум участников</span><input name="maxParticipants" type="number" inputmode="numeric" min="1" max="100" step="1" value="4" required aria-describedby="capacity-hint"></label>
+      <p id="capacity-hint" class="dialog-p">С учётом организатора.</p>
       <div class="visibility-options" role="group" aria-label="Кто может присоединиться">
         <button type="button" class="visibility" data-visibility="open" aria-pressed="true">${icon('group')} Открытая<small>Можно подать заявку на игру.</small></button>
         <button type="button" class="visibility" data-visibility="closed" aria-pressed="false">${icon('lock')} Закрытая<small>Состав скрыт, заявки отключены.</small></button>
@@ -433,12 +459,17 @@ function submitBooking(form) {
   const data = new FormData(form);
   const startMinute = readMinute(data.get('start'));
   const endMinute = readMinute(data.get('end'));
+  const maxParticipants = Number(data.get('maxParticipants'));
   if (!Number.isFinite(startMinute) || !Number.isFinite(endMinute)) {
     showDialogError('Укажи время начала и конца игры.');
     return;
   }
   if (endMinute <= startMinute) {
     showDialogError('Время окончания должно быть позже начала.');
+    return;
+  }
+  if (!Number.isInteger(maxParticipants) || maxParticipants < 1 || maxParticipants > 100) {
+    showDialogError('Укажи целое число участников от 1 до 100.');
     return;
   }
   if (dialogState.date !== date || dialogState.venueId !== venue.id) {
@@ -455,7 +486,7 @@ function submitBooking(form) {
     showDialogError('В это время у тебя уже есть другая игра.');
     return;
   }
-  void act('book', { venueId: venue.id, startMinute, endMinute, visibility: dialogState.visibility }, 'Площадка забронирована');
+  void act('book', { venueId: venue.id, startMinute, endMinute, maxParticipants, visibility: dialogState.visibility }, 'Площадка забронирована');
 }
 
 function showBooking(id) {
@@ -470,14 +501,15 @@ function showBooking(id) {
   let footer = '';
   if (own && startsLater) footer = `<button class="danger" data-action="ask-cancel" data-id="${esc(booking.id)}">Отменить бронь</button>`;
   else if (markable) footer = `<button class="action" data-action="played" data-id="${esc(booking.id)}">Отметить игру</button>`;
-  else if (!own && !booking.myRequest && startsLater) footer = `<button class="action" data-action="join" data-id="${esc(booking.id)}">${icon('group')} Попроситься в игру</button>`;
+  else if (!own && !booking.myRequest && startsLater && seatsLeft(booking) !== 0) footer = `<button class="action" data-action="join" data-id="${esc(booking.id)}">${icon('group')} Попроситься в игру</button>`;
   else if (booking.myRequest) {
     const status = { pending: 'Заявка отправлена', accepted: 'Ты в игре', declined: 'Заявка отклонена' }[booking.myRequest];
     footer = `<div class="dialog-p">${status}</div>`;
   }
   const title = own ? 'Твоя бронь' : booking.relation === 'friend' ? 'Бронь друга' : 'Открытая игра';
+  const countLine = booking.maxParticipants == null ? '' : `<p class="dialog-p"><strong>${booking.participantCount} из ${booking.maxParticipants}</strong> участников${seatsLeft(booking) === 0 ? ' · мест нет' : ''}</p>`;
   openDialog(`${dialogHead(title)}<p class="dialog-p">${esc(venue.name)} · ${dateLine(booking)}</p>
-    ${personMarkup(booking.host, 'Организатор')}${players.map((person) => personMarkup(person, 'Участник')).join('')}${footer}`);
+    ${countLine}${personMarkup(booking.host, 'Организатор')}${players.map((person) => personMarkup(person, 'Участник')).join('')}${footer}`);
 }
 
 async function request({ action, data, date: selectedDate }) {
