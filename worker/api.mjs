@@ -88,11 +88,9 @@ export async function authenticateTelegram(initData, env, now = Date.now()) {
   let user;
   try { user = JSON.parse(params.get("user")); } catch { return null; }
   if (!user || typeof user.id !== "number" || !Number.isSafeInteger(user.id) || user.id < 1 || user.is_bot) return null;
-  const name = [tidyText(user.first_name, 64), tidyText(user.last_name, 64)].filter(Boolean).join(" ");
   const username = tidyText(user.username, 64);
   return {
     id: String(user.id),
-    name: name || "Игрок",
     username: /^[a-z0-9_]+$/i.test(username) ? username : null,
     photo: safePhoto(user.photo_url),
     authAt: Number(timestamp),
@@ -104,8 +102,8 @@ function statement(db, sql, ...params) {
   return params.length ? prepared.bind(...params) : prepared;
 }
 
-async function saveProfile(db, user) {
-  const { id, name, username, photo, authAt } = user;
+async function syncTelegramIdentity(db, user) {
+  const { id, username, photo, authAt } = user;
   // A newer authenticated session can establish that Telegram reassigned a username.
   await db.batch([
     statement(db, `UPDATE users SET username = NULL, telegram_auth_at = ?
@@ -113,18 +111,27 @@ async function saveProfile(db, user) {
       AND NOT EXISTS (SELECT 1 FROM users WHERE id = ? AND telegram_auth_at > ?)`,
       authAt, username, id, authAt, id, authAt),
     statement(db, `INSERT INTO users (id, name, username, photo, telegram_auth_at)
-      VALUES (?, ?, CASE WHEN EXISTS (SELECT 1 FROM users WHERE lower(username) = lower(?) AND id <> ?)
+      VALUES (?, '', CASE WHEN EXISTS (SELECT 1 FROM users WHERE lower(username) = lower(?) AND id <> ?)
         THEN NULL ELSE ? END, ?, ?)
-      ON CONFLICT (id) DO UPDATE SET name = excluded.name, username = excluded.username,
+      ON CONFLICT (id) DO UPDATE SET username = excluded.username,
         photo = excluded.photo, telegram_auth_at = excluded.telegram_auth_at
-      WHERE excluded.telegram_auth_at > users.telegram_auth_at`, id, name, username, id, username, photo, authAt),
+      WHERE excluded.telegram_auth_at > users.telegram_auth_at`, id, username, id, username, photo, authAt),
   ]);
+}
+
+function profileComplete(row) {
+  return Boolean(row?.first_name && row?.last_name);
+}
+
+function displayName(row) {
+  if (profileComplete(row)) return `${row.first_name} ${row.last_name}`;
+  return row.username ? `@${row.username}` : "Участник";
 }
 
 function person(row) {
   return {
     id: row.id,
-    name: row.name,
+    name: displayName(row),
     ...(row.username ? { username: row.username } : {}),
     ...(row.photo ? { photo: row.photo } : {}),
     team: row.team,
@@ -133,8 +140,9 @@ function person(row) {
 
 async function state(db, id, date, now) {
   const [users, bookings, members, friends, requests, attendance] = await db.batch([
-    statement(db, `SELECT id, name, username, photo, team, reminders FROM users WHERE id = ?`, id),
-    statement(db, `SELECT b.*, p.name host_name, p.username host_username, p.photo host_photo, p.team host_team,
+    statement(db, `SELECT id, first_name, last_name, username, photo, team, reminders FROM users WHERE id = ?`, id),
+    statement(db, `SELECT b.*, p.first_name host_first_name, p.last_name host_last_name,
+        p.username host_username, p.photo host_photo, p.team host_team,
         mine.status my_request, a.booking_id IS NOT NULL played, f.status IS NOT NULL is_friend
       FROM bookings b JOIN users p ON b.host_id = p.id
       LEFT JOIN join_requests mine ON mine.booking_id = b.id AND mine.user_id = ?
@@ -142,19 +150,20 @@ async function state(db, id, date, now) {
       LEFT JOIN friendships f ON f.user_a = min(b.host_id, ?) AND f.user_b = max(b.host_id, ?) AND f.status = 'accepted'
       WHERE b.date = ? OR b.host_id = ? OR mine.status = 'accepted'
       ORDER BY b.date, b.start_minute, b.venue_id`, id, id, id, id, date, id),
-    statement(db, `SELECT j.booking_id, p.id, p.name, p.username, p.photo, p.team
+    statement(db, `SELECT j.booking_id, p.id, p.first_name, p.last_name, p.username, p.photo, p.team
       FROM join_requests j JOIN users p ON j.user_id = p.id JOIN bookings b ON j.booking_id = b.id
       WHERE j.status = 'accepted' AND b.visibility = 'open' AND (b.date = ? OR b.host_id = ? OR EXISTS (
         SELECT 1 FROM join_requests mine WHERE mine.booking_id = b.id AND mine.user_id = ? AND mine.status = 'accepted'))
-      ORDER BY p.name, p.id`, date, id, id),
-    statement(db, `SELECT p.id, p.name, p.username, p.photo, p.team,
+      ORDER BY coalesce(p.first_name, p.username, ''), p.last_name, p.id`, date, id, id),
+    statement(db, `SELECT p.id, p.first_name, p.last_name, p.username, p.photo, p.team,
         CASE WHEN f.status = 'accepted' THEN 'accepted' WHEN f.requested_by = ? THEN 'outgoing' ELSE 'incoming' END status
       FROM friendships f JOIN users p ON p.id = CASE WHEN f.user_a = ? THEN f.user_b ELSE f.user_a END
-      WHERE f.user_a = ? OR f.user_b = ? ORDER BY p.name, p.id`, id, id, id, id),
-    statement(db, `SELECT j.id request_id, j.booking_id, b.venue_id, b.date, b.start_minute, b.end_minute, p.id, p.name, p.username, p.photo, p.team
+      WHERE f.user_a = ? OR f.user_b = ? ORDER BY coalesce(p.first_name, p.username, ''), p.last_name, p.id`, id, id, id, id),
+    statement(db, `SELECT j.id request_id, j.booking_id, b.venue_id, b.date, b.start_minute, b.end_minute,
+        p.id, p.first_name, p.last_name, p.username, p.photo, p.team
       FROM join_requests j JOIN bookings b ON b.id = j.booking_id JOIN users p ON p.id = j.user_id
       WHERE b.host_id = ? AND b.starts_at > ? AND b.visibility = 'open' AND j.status = 'pending'
-      ORDER BY b.date, b.start_minute, p.name, p.id`, id, now),
+      ORDER BY b.date, b.start_minute, coalesce(p.first_name, p.username, ''), p.last_name, p.id`, id, now),
     statement(db, `SELECT DISTINCT b.date FROM attendance a JOIN bookings b ON b.id = a.booking_id
       WHERE a.user_id = ?`, id),
   ]);
@@ -176,7 +185,10 @@ async function state(db, id, date, now) {
     return {
       ...base,
       relation: isMine ? "mine" : row.is_friend ? "friend" : "other",
-      host: person({ id: row.host_id, name: row.host_name, username: row.host_username, photo: row.host_photo, team: row.host_team }),
+      host: person({
+        id: row.host_id, first_name: row.host_first_name, last_name: row.host_last_name,
+        username: row.host_username, photo: row.host_photo, team: row.host_team,
+      }),
       participants: membersByBooking.get(row.id) ?? [],
       ...(row.my_request ? { myRequest: row.my_request } : {}),
       ...(isMine || row.my_request === "accepted" ? { played: Boolean(row.played) } : {}),
@@ -190,6 +202,9 @@ async function state(db, id, date, now) {
   return {
     profile: {
       ...person(player),
+      firstName: player.first_name ?? "",
+      lastName: player.last_name ?? "",
+      profileComplete: profileComplete(player),
       reminders: Boolean(player.reminders),
       streak: weeklyStreak(playedDates, current),
       playedThisWeek: playedDates.some((played) => played >= start && played <= current),
@@ -317,7 +332,32 @@ async function updateSettings(db, id, { team, reminders }) {
     team ?? null, reminders === undefined ? null : Number(reminders), id).run();
 }
 
+function profileNamePart(value, label) {
+  const normalized = typeof value === "string" ? value.normalize("NFC").replace(/\p{Zs}+/gu, " ").replace(/^ | $/g, "") : "";
+  const valid = /^\p{L}[\p{L}\p{M}]*(?:[ '\u2010\u2011\u2019-]\p{L}[\p{L}\p{M}]*)*$/u;
+  if ([...normalized].length > 64 || /[\p{C}\p{Zl}\p{Zp}]/u.test(normalized) || !valid.test(normalized)) {
+    throw new RequestError(400, `Укажи ${label} до 64 символов. Можно использовать буквы, пробелы, дефисы и апострофы.`);
+  }
+  return normalized;
+}
+
+async function saveProfile(db, id, data) {
+  const firstName = profileNamePart(data.firstName, "имя");
+  const lastName = profileNamePart(data.lastName, "фамилию");
+  await statement(db, `UPDATE users SET first_name = ?, last_name = ? WHERE id = ?`, firstName, lastName, id).run();
+}
+
+async function requireProfileComplete(db, id) {
+  const row = await statement(db, `SELECT first_name, last_name FROM users WHERE id = ?`, id).first();
+  if (!profileComplete(row)) throw new RequestError(409, "Сначала укажи имя и фамилию в приложении.");
+}
+
 async function performAction(db, id, date, action, data, now) {
+  if (action === "saveProfile") return saveProfile(db, id, data);
+  const isCleanup = action === "cancel" || action === "removeFriend"
+    || ((action === "reviewJoin" || action === "reviewFriend") && data.accept === false)
+    || (action === "settings" && data.reminders === false && data.team === undefined);
+  if (!isCleanup) await requireProfileComplete(db, id);
   switch (action) {
     case "book": return createBooking(db, id, date, data, now);
     case "cancel": return cancelBooking(db, id, data, now);
@@ -385,7 +425,7 @@ export async function handleApi(request, env, ctx) {
     const current = today(now);
     const date = body.date ?? current;
     if (!isDateKey(date) || date > moveDate(current, 14)) throw new RequestError(400, "Выбери доступную дату.");
-    await saveProfile(env.DB, user);
+    await syncTelegramIdentity(env.DB, user);
     if (path === "/api/action") {
       const data = body.data ?? {};
       if (typeof data !== "object" || Array.isArray(data)) throw new RequestError(400, "Неверный формат действия.");
@@ -425,7 +465,7 @@ export function sendBotMessage(env, chatId, message, options = {}) {
 }
 
 async function sendJoinNotice(env, { id, status }) {
-  const row = await statement(env.DB, `SELECT j.user_id, j.status, p.name, b.host_id, b.venue_id, b.starts_at, b.ends_at
+  const row = await statement(env.DB, `SELECT j.user_id, p.first_name, p.last_name, p.username, b.host_id, b.venue_id, b.starts_at, b.ends_at
     FROM join_requests j JOIN bookings b ON b.id = j.booking_id JOIN users p ON p.id = j.user_id
     WHERE j.id = ? AND j.status = ? AND b.visibility = 'open'`, id, status).first();
   if (!row) return;
@@ -439,7 +479,7 @@ async function sendJoinNotice(env, { id, status }) {
       { text: "Отклонить", callback_data: `join:d:${id}` },
     ]];
     result = await sendBotMessage(env, row.host_id,
-      `${row.name} хочет присоединиться к твоей игре.\n${where}${canReviewHere ? "" : "\nОтветь на заявку в приложении."}`,
+      `${displayName(row)} хочет присоединиться к твоей игре.\n${where}${canReviewHere ? "" : "\nОтветь на заявку в приложении."}`,
       canReviewHere ? { reply_markup: { inline_keyboard: buttons } } : {});
   } else {
     const decision = status === "accepted" ? "приняли" : "отклонили";
@@ -458,6 +498,7 @@ async function dispatchJoinNotice(env, notice, ctx) {
 
 export async function reviewJoinFromBot(env, userId, requestId, accept, ctx) {
   try {
+    if (accept) await requireProfileComplete(env.DB, userId);
     const { status, notice } = await reviewJoin(env.DB, userId, { requestId, accept }, Date.now());
     await dispatchJoinNotice(env, notice, ctx);
     const decision = status === "accepted" ? "принята" : "отклонена";

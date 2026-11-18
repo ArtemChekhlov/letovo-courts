@@ -4,13 +4,13 @@ const STORAGE_KEY = 'letovo-courts-demo-v1';
 const SELF = '100';
 const LEGACY_TEAMS = { lime: 'wolves', sky: 'eagles', amber: 'tigers', lilac: 'leopards' };
 const DEMO_PROFILES = {
-  [SELF]: { id: SELF, name: 'Миша Белов', username: 'demo_misha', team: 'wolves' },
-  101: { id: '101', name: 'Лера Волкова', username: 'demo_lera', team: 'eagles' },
-  102: { id: '102', name: 'Тимур Ким', username: 'demo_timur', team: 'tigers' },
-  103: { id: '103', name: 'Ника Орлова', username: 'demo_nika', team: 'leopards' },
-  104: { id: '104', name: 'Саша Ли', username: 'demo_sasha', team: 'bears' },
-  105: { id: '105', name: 'Гриша Соколов', username: 'demo_grisha', team: 'eagles' },
-  106: { id: '106', name: 'Аня Морозова', username: 'demo_anya', team: 'leopards' },
+  [SELF]: { id: SELF, username: 'demo_profile', team: 'wolves' },
+  101: { id: '101', username: 'demo_player_101', team: 'eagles' },
+  102: { id: '102', username: 'demo_player_102', team: 'tigers' },
+  103: { id: '103', username: 'demo_player_103', team: 'leopards' },
+  104: { id: '104', username: 'demo_player_104', team: 'bears' },
+  105: { id: '105', username: 'demo_player_105', team: 'eagles' },
+  106: { id: '106', username: 'demo_player_106', team: 'leopards' },
 };
 
 let memory = null;
@@ -32,9 +32,9 @@ function createRequest(db, booking, userId, status = 'pending') {
 
 function seedDemo(startDate) {
   const db = {
-    version: 2,
+    version: 3,
     sequence: 0,
-    profile: { ...DEMO_PROFILES[SELF], reminders: true },
+    profile: { ...DEMO_PROFILES[SELF], firstName: '', lastName: '', reminders: true },
     friends: { 101: 'accepted', 102: 'accepted', 103: 'incoming', 105: 'outgoing' },
     bookings: [],
   };
@@ -76,21 +76,27 @@ function seedDemo(startDate) {
 function loadDemo(currentDate) {
   try {
     const saved = JSON.parse(globalThis.localStorage?.getItem(STORAGE_KEY) ?? 'null');
-    if (!saved?.profile || !Array.isArray(saved.bookings) || ![1, 2].includes(saved.version)) {
+    if (!saved?.profile || !Array.isArray(saved.bookings) || ![1, 2, 3].includes(saved.version)) {
       return memory ??= seedDemo(currentDate);
     }
-    const needsIntervals = saved.version === 1;
-    if (needsIntervals) {
-      saved.version = 2;
+    if (saved.version === 1) {
       saved.bookings = saved.bookings.map(({ hour, ...booking }) => ({
         ...booking,
         startMinute: hour * 60,
         endMinute: (hour + 1) * 60,
       }));
     }
-    const renamedTeam = LEGACY_TEAMS[saved.profile.team];
-    if (renamedTeam) saved.profile.team = renamedTeam;
-    if (needsIntervals || renamedTeam) {
+    if (saved.version < 3) {
+      const { name, ...settings } = saved.profile;
+      saved.profile = {
+        ...settings,
+        id: SELF,
+        username: DEMO_PROFILES[SELF].username,
+        team: LEGACY_TEAMS[settings.team] ?? settings.team,
+        firstName: settings.firstName ?? '',
+        lastName: settings.lastName ?? '',
+      };
+      saved.version = 3;
       saveDemo(saved);
     } else {
       memory = saved;
@@ -111,11 +117,10 @@ function saveDemo(db) {
 }
 
 function person(db, id) {
-  if (id === SELF) {
-    const { reminders, ...profile } = db.profile;
-    return profile;
-  }
-  return { ...DEMO_PROFILES[id] };
+  const profile = id === SELF ? db.profile : DEMO_PROFILES[id];
+  const { username, firstName, lastName, team } = profile;
+  const name = firstName && lastName ? `${firstName} ${lastName}` : `@${username}`;
+  return { id, username, name, team };
 }
 
 function canPlay(booking, playerId = SELF) {
@@ -155,6 +160,8 @@ function readState(db, date, currentDate, now) {
   const week = weekStart(currentDate);
   const profile = {
     ...db.profile,
+    ...person(db, SELF),
+    profileComplete: Boolean(db.profile.firstName && db.profile.lastName),
     streak: weeklyStreak(playedDates, currentDate),
     playedThisWeek: playedDates.some((date) => date >= week && date <= currentDate),
   };
@@ -185,6 +192,16 @@ function requireBooking(db, bookingId) {
 
 function requireUpcoming(booking, now) {
   if (timeAt(booking.date, booking.startMinute) <= now) throw new Error('Эта игра уже началась.');
+}
+
+function profileNamePart(value, label) {
+  const message = `Укажи ${label}, используя буквы, пробелы, дефисы или апострофы.`;
+  if (typeof value !== 'string' || /[\p{Cc}\p{Cf}]/u.test(value)) throw new Error(message);
+  const text = value.normalize('NFC').replace(/\p{Zs}+/gu, ' ').trim();
+  if ([...text].length > 64 || !/^\p{L}[\p{L}\p{M}]*(?:[ '’‐‑-]\p{L}[\p{L}\p{M}]*)*$/u.test(text)) {
+    throw new Error(message);
+  }
+  return text;
 }
 
 function mutate(db, date, action, data, now) {
@@ -234,7 +251,7 @@ function mutate(db, date, action, data, now) {
     case 'addFriend': {
       const query = typeof data.query === 'string' ? data.query.trim().replace(/^@/, '').toLowerCase() : '';
       const friend = Object.values(DEMO_PROFILES).find(({ id, username }) => query === id || query === username);
-      if (!friend) throw new Error('Участник не найден. Попробуй @demo_sasha.');
+      if (!friend) throw new Error('Участник не найден. Попробуй @demo_player_104.');
       if (friend.id === SELF) throw new Error('Это твой профиль.');
       if (db.friends[friend.id]) throw new Error('Этот участник уже есть в списке друзей или заявок.');
       db.friends[friend.id] = 'outgoing';
@@ -256,6 +273,12 @@ function mutate(db, date, action, data, now) {
         throw new Error('Отметить игру можно после завершения своей брони или подтверждённой игры.');
       }
       if (!booking.playedBy.includes(SELF)) booking.playedBy.push(SELF);
+      return;
+    }
+    case 'saveProfile': {
+      const firstName = profileNamePart(data.firstName, 'имя');
+      const lastName = profileNamePart(data.lastName, 'фамилию');
+      Object.assign(db.profile, { firstName, lastName });
       return;
     }
     case 'settings': {

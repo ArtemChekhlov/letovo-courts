@@ -22,6 +22,8 @@ const startsAt = ({ date, startMinute }) => timeAt(date, startMinute);
 const endsAt = ({ date, endMinute }) => timeAt(date, endMinute);
 const venueFor = (id) => VENUES.find((venue) => venue.id === id);
 const teamFor = (id) => TEAMS.find((team) => team.id === id);
+const telegramHandle = (person) => person?.username ? `@${person.username}` : '';
+const requiresProfile = () => !isDemo && state.profile?.profileComplete === false;
 const blank = { profile: null, bookings: [], friends: [], requests: [], mine: [] };
 
 let date = isDemo ? moveDate(today(), 1) : today();
@@ -34,6 +36,7 @@ let pending = false;
 let dialogState = null;
 let toastTimer;
 let scheduleTarget;
+let promptedForProfile = false;
 let botWriteAccess = Boolean(telegram?.initDataUnsafe?.user?.allows_write_to_pm);
 
 telegram?.ready?.();
@@ -64,15 +67,17 @@ function avatarMarkup(person) {
   const photo = person?.photo;
   const image = typeof photo === 'string' && photo.startsWith('https://')
     ? `<img src="${esc(photo)}" alt="" referrerpolicy="no-referrer">` : '';
-  return `<span>${esc(initials(person?.name))}</span>${image}`;
+  return `<span>${esc(initials(person?.name?.replace(/^@/, '')))}</span>${image}`;
 }
 
 function personMarkup(person, label) {
   if (!person) return '';
   const team = teamFor(person.team);
   const color = team?.color ?? '#657f6c';
-  const details = [label ?? (person.username ? '@' + person.username : ''), team?.name].filter(Boolean).join(' · ');
-  return `<span class="person"><span class="avatar" style="--team:${color}">${avatarMarkup(person)}</span><span class="person-body"><b>${esc(person.name)}</b><small>${esc(details)}</small></span></span>`;
+  const display = telegramHandle(person) || person.name;
+  const fullName = person.name !== display ? person.name : '';
+  const details = [fullName, label, team?.name].filter(Boolean).join(' · ');
+  return `<span class="person"><span class="avatar" style="--team:${color}">${avatarMarkup(person)}</span><span class="person-body"><b>${esc(display)}</b>${details ? `<small>${esc(details)}</small>` : ''}</span></span>`;
 }
 
 function plural(number, words) {
@@ -101,7 +106,7 @@ function bookingDisplay(booking) {
   const label = booking.relation === 'friend' ? 'Бронь друга' : 'Открытая игра';
   const description = {
     pending: 'Заявка отправлена', accepted: 'Ты в игре', declined: 'Заявка отклонена',
-  }[booking.myRequest] ?? booking.host?.name ?? '';
+  }[booking.myRequest] ?? (telegramHandle(booking.host) || booking.host?.name || '');
   return [booking.relation === 'friend' ? 'friend' : 'open', label, description, 'chevron_right'];
 }
 
@@ -127,7 +132,8 @@ function renderProfile() {
   const team = teamFor(profile.team);
   $('profile-avatar').innerHTML = avatarMarkup(profile);
   $('profile-avatar').style.setProperty('--team', team?.color ?? '#9db29c');
-  $('profile-name').textContent = profile.name;
+  $('profile-name').textContent = telegramHandle(profile) || profile.name;
+  $('profile').setAttribute('aria-label', `Профиль ${telegramHandle(profile) || profile.name}`);
   $('profile-team').textContent = team?.name ?? 'Летово';
   $('streak-count').textContent = profile.streak;
   $('streak-unit').textContent = plural(profile.streak, ['неделя', 'недели', 'недель']);
@@ -222,7 +228,7 @@ function renderMine() {
     const ended = endsAt(booking) <= Date.now();
     const label = booking.relation === 'mine'
       ? (booking.visibility === 'closed' ? 'Закрытая бронь' : 'Твоя открытая игра')
-      : `Игра с ${booking.host?.name ?? 'другим участником'}`;
+      : `Организатор · ${telegramHandle(booking.host) || booking.host?.name || 'Участник'}`;
     const action = booking.played
       ? '<span class="played-label">Сыграно</span>'
       : ended ? `<button class="action" data-action="played" data-id="${esc(booking.id)}">Отметить игру</button>`
@@ -248,7 +254,7 @@ function renderFriends() {
   $('friends-content').innerHTML = `<section class="panel"><h2>Добавить друга</h2><form id="friend-form" class="friend-form">
     <input name="query" maxlength="64" required aria-label="Имя пользователя или ID в Telegram" placeholder="@имя или Telegram ID" spellcheck="false" autocapitalize="none">
     <button class="action" type="submit">${icon('add')} Добавить</button></form>
-    <p class="hint">${isDemo ? 'В демо попробуй @demo_sasha.' : 'Друг должен хотя бы раз открыть приложение.'}</p>
+    <p class="hint">${isDemo ? 'В демо попробуй @demo_player_104.' : 'Друг должен хотя бы раз открыть приложение.'}</p>
   </section><section class="panel"><h2>Список друзей</h2>${friends || '<p class="hint">Здесь появятся друзья и запросы.</p>'}</section>`;
 }
 
@@ -267,7 +273,11 @@ function renderSettings() {
       ${botWriteAccess ? '' : '<button class="secondary" type="button" data-action="allow-bot">Разрешить</button>'}</div>
   </section>`;
   $('settings-content').innerHTML = `<section class="panel">
-    <h2>Профиль</h2>${personMarkup(profile, profile.username ? '@' + profile.username : `Telegram ID · ${profile.id}`)}
+    <h2>Профиль</h2>
+    <div class="row">
+      ${personMarkup(profile, profile.username || isDemo ? '' : `Telegram ID · ${profile.id}`)}
+      <button class="secondary profile-edit" type="button" data-action="edit-profile">${profile.profileComplete ? 'Изменить имя' : 'Указать имя'}</button>
+    </div>
   </section>${botSettings}<section class="panel">
     <h2>Команды Летово</h2>
     <p class="hint">Укажи свою команду. Её название и цвет рамки будут видны в профиле и открытых играх.</p>
@@ -356,8 +366,28 @@ function dialogHead(title) {
   return `<div class="dialog-head"><h2 id="dialog-title">${esc(title)}</h2><button class="plain circle" data-action="close-dialog" aria-label="Закрыть">${icon('close')}</button></div>`;
 }
 
+function showProfileForm() {
+  const profile = state.profile;
+  if (!profile) return;
+  promptedForProfile = true;
+  const handle = telegramHandle(profile);
+  const accountLine = handle
+    ? `<div class="profile-account"><span>Username в Telegram</span><strong>${esc(handle)}</strong></div>`
+    : '<p class="dialog-p">В твоём аккаунте Telegram не задан username.</p>';
+  openDialog(`${dialogHead('Имя и фамилия')}
+    ${accountLine}
+    <p class="dialog-p">Имя и фамилия будут видны в профиле и открытых играх.</p>
+    <form id="profile-name-form" class="profile-name-form">
+      <label>Имя<input type="text" name="firstName" autocomplete="given-name" maxlength="64" required value="${esc(profile.firstName ?? '')}"></label>
+      <label>Фамилия<input type="text" name="lastName" autocomplete="family-name" maxlength="64" required value="${esc(profile.lastName ?? '')}"></label>
+      <p id="dialog-error" class="dialog-error" role="alert" hidden></p>
+      <button type="submit" class="action">Сохранить профиль</button>
+    </form>`);
+}
+
 function showBookingForm(freeEnd) {
   if (stateDate !== date) return;
+  if (requiresProfile()) { showProfileForm(); return; }
   const free = dayTimeline().find((item) => !item.id && (freeEnd === undefined || item.endMinute === freeEnd));
   if (!free) { renderSchedule(); return; }
   const { startMinute, endMinute } = free;
@@ -478,6 +508,7 @@ async function loadDay(reset = false) {
     state = result;
     stateDate = selectedDate;
     renderAll({ reset });
+    if (!promptedForProfile && requiresProfile() && !appDialog.open) showProfileForm();
   } catch (error) {
     if (version !== loadNumber) return;
     $('error-bar').textContent = error.message;
@@ -505,7 +536,13 @@ async function act(action, data, success) {
     if (appDialog.open) appDialog.close();
     if (success) message(success);
   } catch (error) {
-    if (error.status === 409) await loadDay();
+    if (error.status === 409) {
+      await loadDay();
+      if (action !== 'saveProfile' && requiresProfile()) {
+        showProfileForm();
+        return;
+      }
+    }
     if (appDialog.open) showDialogError(error.message);
     else message(error.message);
   } finally {
@@ -522,6 +559,7 @@ function chooseDate(next) {
 
 function askForReminders() {
   const active = Boolean(state.profile?.reminders);
+  if (!active && requiresProfile()) { showProfileForm(); return; }
   if (isDemo || active) {
     void act('settings', { reminders: !active }, active ? 'Напоминания выключены' : 'Напоминания включены в демо');
     return;
@@ -589,6 +627,7 @@ document.addEventListener('click', (event) => {
     case 'remove-friend': void act('removeFriend', { userId: id }); break;
     case 'played': void act('played', { bookingId: id }, 'Игра отмечена'); break;
     case 'team': void act('settings', { team: id }); break;
+    case 'edit-profile': showProfileForm(); break;
     case 'allow-bot':
       allowBot(() => {
         renderSettings();
@@ -602,6 +641,18 @@ document.addEventListener('click', (event) => {
 });
 
 document.addEventListener('submit', (event) => {
+  if (event.target.id === 'profile-name-form') {
+    event.preventDefault();
+    const fields = new FormData(event.target);
+    const firstName = String(fields.get('firstName') ?? '').trim();
+    const lastName = String(fields.get('lastName') ?? '').trim();
+    if (!firstName || !lastName) {
+      showDialogError('Укажи имя и фамилию.');
+      return;
+    }
+    void act('saveProfile', { firstName, lastName }, 'Профиль сохранён');
+    return;
+  }
   if (event.target.id === 'booking-time-form') {
     event.preventDefault();
     submitBooking(event.target);

@@ -184,6 +184,12 @@ dialog::backdrop{background:#0c180fc2}
 .range-book-cta:not(:disabled):hover{background:var(--lime-bright)}
 .range-book-cta:disabled{opacity:.55}
 .booking-time-form{display:grid;gap:12px}
+.profile-name-form{display:grid;gap:12px}
+.profile-name-form label{display:grid;gap:6px;color:#364f3c;font-size:13px;font-weight:800}
+.profile-name-form input{width:100%;min-width:0;min-height:46px;padding:8px 12px;border:1px solid #9cb29d;border-radius:10px;background:#fff;color:var(--ink);font-size:16px}
+.profile-account{display:grid;gap:4px;padding:10px 12px;background:#e4edde;border-radius:10px;color:#365344;font-size:12px}
+.profile-account strong{color:var(--ink);font-size:15px;overflow-wrap:anywhere}
+.profile-edit{flex:none}
 .telegram-launch{justify-self:start;text-decoration:none}
 .toggle:disabled{opacity:.55}
 .time-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
