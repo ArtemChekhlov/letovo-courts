@@ -164,8 +164,10 @@ function renderProfile() {
   const profile = state.profile;
   if (!profile) return;
   const team = teamFor(profile.team);
-  $('profile-avatar').innerHTML = avatarMarkup(profile);
-  $('profile-avatar').style.setProperty('--team', team?.color ?? '#9db29c');
+  const avatar = $('profile-avatar');
+  const photo = avatarMarkup(profile);
+  if (avatar.innerHTML !== photo) avatar.innerHTML = photo;
+  avatar.style.setProperty('--team', team?.color ?? '#9db29c');
   $('profile-name').textContent = telegramHandle(profile) || profile.name;
   $('profile').setAttribute('aria-label', `Профиль ${telegramHandle(profile) || profile.name}`);
   $('profile-team').textContent = team?.name ?? 'Летово';
@@ -250,7 +252,7 @@ function renderSchedule({ reset = false } = {}) {
     ? `${free} ${plural(free, ['свободный период', 'свободных периода', 'свободных периодов'])}`
     : 'Нет свободного времени';
   $('range-book').disabled = free === 0;
-  list.innerHTML = timeline.map((item) => {
+  const markup = timeline.map((item) => {
     const [status, title, description, mark] = bookingDisplay(item);
     const ended = timeAt(date, item.endMinute) <= now;
     const target = item.id ? `data-booking-id="${esc(item.id)}"` : `data-free-end="${item.endMinute}"`;
@@ -262,6 +264,14 @@ function renderSchedule({ reset = false } = {}) {
       ? `<div class="${classes}" data-ended="${ended}">${markup}</div>`
       : `<button class="${classes}" type="button" ${target} data-ended="${ended}">${markup}</button>`;
   }).join('') || '<p class="slot-placeholder">На сегодня больше нет времени для брони.</p>';
+  if (list.innerHTML !== markup) {
+    const active = document.activeElement;
+    const focused = list.contains(active) ? active.dataset : null;
+    list.innerHTML = markup;
+    if (focused) [...list.querySelectorAll('button')].find((button) => focused.bookingId
+      ? focused.bookingId === button.dataset.bookingId
+      : focused.freeEnd === button.dataset.freeEnd)?.focus({ preventScroll: true });
+  }
   if (reset) {
     const first = list.querySelector('[data-ended="false"]');
     list.scrollTop = first?.offsetTop ?? 0;
@@ -271,20 +281,15 @@ function renderSchedule({ reset = false } = {}) {
 }
 
 function renderMine() {
-  const incoming = state.requests.map((request) => `<div class="row">${personMarkup(request.person, `${venueFor(request.venueId).name} · ${dateLine(request)}`)}
+  const incoming = state.requests.map((request) => `<div class="row request-row">${personMarkup(request.person, `${venueFor(request.venueId).name} · ${dateLine(request)}`)}
       <span class="row-actions"><button class="secondary" data-action="reject-join" data-id="${esc(request.id)}">Отклонить</button><button class="action" data-action="accept-join" data-id="${esc(request.id)}">Принять</button></span></div>`).join('');
-  const list = [...state.mine].sort((a, b) => {
-    const left = endsAt(a);
-    const right = endsAt(b);
-    const now = Date.now();
-    const aPast = left <= now;
-    const bPast = right <= now;
-    return aPast !== bPast ? Number(aPast) - Number(bPast) : aPast ? right - left : left - right;
-  });
-  const visits = list.map((booking) => {
+  const now = Date.now();
+  const upcoming = state.mine.filter((booking) => endsAt(booking) > now).sort((a, b) => startsAt(a) - startsAt(b));
+  const past = state.mine.filter((booking) => endsAt(booking) <= now).sort((a, b) => endsAt(b) - endsAt(a));
+  const visits = (list) => list.map((booking) => {
     const place = venueFor(booking.venueId);
-    const started = startsAt(booking) <= Date.now();
-    const ended = endsAt(booking) <= Date.now();
+    const started = startsAt(booking) <= now;
+    const ended = endsAt(booking) <= now;
     const label = booking.relation === 'mine'
       ? (booking.visibility === 'closed' ? 'Закрытая бронь' : 'Твоя открытая игра')
       : `Организатор · ${telegramHandle(booking.host) || booking.host?.name || 'Участник'}`;
@@ -296,27 +301,37 @@ function renderMine() {
             ? `<button class="danger" data-action="ask-cancel" data-id="${esc(booking.id)}">Отменить бронь</button>`
             : `<button class="danger" data-action="ask-leave-game" data-id="${esc(booking.id)}">Выйти из игры</button>`;
     const repeat = booking.relation === 'mine' ? `<button class="secondary" data-action="repeat-booking" data-id="${esc(booking.id)}">Повторить игру</button>` : '';
-    return `<div class="row booking-row"><span class="person"><span class="venue-emblem">${icon(venueIcons[place.id])}</span><span class="person-body"><b>${esc(place.name)}</b><small>${dateLine(booking)} · ${esc(label)}</small></span></span><span class="row-actions">${repeat}${actions}</span></div>`;
+    const current = started && !ended ? '<span class="booking-current">Идёт сейчас</span>' : '';
+    return `<div class="row booking-row"><span class="person"><span class="venue-emblem">${icon(venueIcons[place.id])}</span><span class="person-body"><b>${esc(place.name)}</b><small>${dateLine(booking)}</small><small>${esc(label)}</small>${current}</span></span><span class="row-actions">${repeat}${actions}</span></div>`;
   }).join('');
-  const waitlist = (state.waitlist ?? []).map((booking) => `<article class="waitlist-card">
+  const waitlist = (state.waitlist ?? []).map((booking) => `<article class="waitlist-card${booking.myWaitlist.expiresAt > now ? ' has-offer' : ''}">
     <div><h3>${esc(venueFor(booking.venueId).name)}</h3><p class="hint">${dateLine(booking)}</p></div>
     <p class="waitlist-status">${waitlistStatus(booking)}${waitlistDeadline(booking)}</p>
     <div class="row-actions">${waitlistActions(booking)}</div>
   </article>`).join('');
+  const historyOpen = $('past-games')?.open;
+  const history = past.length ? `<details id="past-games" class="panel booking-history"${historyOpen ? ' open=""' : ''}>
+    <summary><span>Прошедшие игры</span>${icon('chevron_right')}</summary>
+    <div class="booking-history-body">${visits(past)}</div>
+  </details>` : '';
   const markup = `${waitlist ? `<section class="panel"><h2>Лист ожидания</h2>${waitlist}${waitlistBotButton()}</section>` : ''}
   ${incoming ? `<section class="panel"><h2>Хотят сыграть с тобой</h2>${incoming}</section>` : ''}
-  <section class="panel"><h2>Твои игры</h2>${visits || '<p class="hint">Забронируй свободное время на карте или подай заявку на открытую игру.</p>'}</section>`;
-  if ($('mine-content').innerHTML !== markup) {
+  <section class="panel"><h2>Предстоящие игры</h2>${visits(upcoming) || '<p class="hint">Ближайших игр пока нет.</p><button class="secondary empty-action" type="button" data-action="find-game">Найти игру</button>'}</section>${history}`;
+  const container = $('mine-content');
+  if (container.innerHTML !== markup) {
     const active = document.activeElement;
-    const focused = $('mine-content').contains(active) ? [active.dataset.action, active.dataset.id] : null;
-    $('mine-content').innerHTML = markup;
-    if (focused) [...$('mine-content').querySelectorAll('button')].find((button) =>
-      button.dataset.action === focused[0] && button.dataset.id === focused[1])?.focus({ preventScroll: true });
+    const focused = container.contains(active) ? active.dataset : null;
+    const focusedHistory = active === $('past-games')?.querySelector('summary');
+    container.innerHTML = markup;
+    if (focusedHistory) $('past-games')?.querySelector('summary').focus({ preventScroll: true });
+    else if (focused) [...container.querySelectorAll('button')].find((button) =>
+      button.dataset.action === focused.action && button.dataset.id === focused.id
+      && button.dataset.tab === focused.tab)?.focus({ preventScroll: true });
   }
 }
 
 function waitlistDeadline(booking) {
-  if (booking.myWaitlist.expiresAt > Date.now()) return ` · до ${moscowTime.format(booking.myWaitlist.expiresAt)} МСК`;
+  if (booking.myWaitlist.expiresAt > Date.now()) return ` · до ${moscowTime.format(booking.myWaitlist.expiresAt)}&nbsp;МСК`;
   return '';
 }
 
@@ -339,18 +354,31 @@ function renderFriends() {
     if (friend.status === 'incoming') buttons = `<button class="secondary" data-action="reject-friend" data-id="${id}">Отклонить</button><button class="action" data-action="accept-friend" data-id="${id}">Принять</button>`;
     else buttons = `<button class="secondary" data-action="remove-friend" data-id="${id}">${friend.status === 'outgoing' ? 'Отозвать' : 'Удалить'}</button>`;
     const label = friend.status === 'outgoing' ? 'Запрос отправлен' : friend.status === 'incoming' ? 'Запрос в друзья' : undefined;
-    return `<div class="row">
+    return `<div class="row friend-row">
       ${personMarkup(friend, label)}
       <span class="row-actions">${buttons}</span>
     </div>`;
   }).join('');
-  $('friends-content').innerHTML = `<section class="panel"><h2>Ближайшие игры друзей</h2>
+  const container = $('friends-content');
+  const oldInput = $('friend-form')?.elements.query;
+  const focused = document.activeElement === oldInput;
+  const markup = `<section class="panel"><h2>Ближайшие игры друзей</h2>
     ${games || '<p class="hint">Пока нет открытых игр друзей, к которым можно присоединиться.</p>'}</section>
   <section class="panel"><h2>Добавить друга</h2><form id="friend-form" class="friend-form">
     <input name="query" maxlength="64" required aria-label="Имя пользователя или ID в Telegram" placeholder="@имя или Telegram ID" spellcheck="false" autocapitalize="none">
     <button class="action" type="submit">${icon('add')} Добавить</button></form>
     <p class="hint">${isDemo ? 'В демо попробуй @demo_player_104.' : 'Друг должен хотя бы раз открыть приложение.'}</p>
   </section><section class="panel"><h2>Список друзей</h2>${friends || '<p class="hint">Здесь появятся друзья и запросы.</p>'}</section>`;
+  if (container.innerHTML === markup) return;
+  container.innerHTML = markup;
+  if (oldInput) {
+    const input = $('friend-form').elements.query;
+    input.value = oldInput.value;
+    if (focused) {
+      input.focus({ preventScroll: true });
+      input.setSelectionRange(oldInput.selectionStart, oldInput.selectionEnd);
+    }
+  }
 }
 
 function renderSettings() {
@@ -705,7 +733,7 @@ async function loadDay(reset = false) {
     if (!promptedForProfile && requiresProfile() && !appDialog.open) showProfileForm();
   } catch (error) {
     if (version !== loadNumber) return;
-    $('error-bar').textContent = error.message;
+    $('error-message').textContent = error.message;
     $('error-bar').hidden = false;
     renderSchedule();
     gameSearch.render();
@@ -721,6 +749,10 @@ async function act(action, data, success, requestedDate = date) {
   disabled.forEach((button) => { button.disabled = true; });
   try {
     const result = await request({ action, data, date: requestedDate });
+    if (action === 'addFriend') {
+      const input = $('friend-form')?.elements.query;
+      if (input?.value.trim() === data.query) input.value = '';
+    }
     if (version === loadNumber) {
       date = requestedDate;
       state = result;
@@ -810,6 +842,13 @@ document.addEventListener('click', (event) => {
     case 'close-schedule': closeSchedule(); break;
     case 'close-dialog': appDialog.close(); break;
     case 'retry': void loadDay(true); break;
+    case 'find-game': {
+      setTab('map');
+      const search = $('game-search');
+      search.open = true;
+      search.querySelector('summary').focus();
+      break;
+    }
     case 'pick-range': showBookingForm(); break;
     case 'show-next-game': void showNextGame(id, button); break;
     case 'repeat-booking': repeatBooking(id); break;
@@ -848,7 +887,16 @@ document.addEventListener('click', (event) => {
       break;
     case 'reminders': askForReminders(); break;
     case 'streak': showStreak(); break;
-    case 'streak-mine': appDialog.close(); setTab('mine'); break;
+    case 'streak-mine': {
+      appDialog.close();
+      setTab('mine');
+      const history = $('past-games');
+      if (history) {
+        history.open = true;
+        history.querySelector('summary').focus();
+      }
+      break;
+    }
   }
 });
 

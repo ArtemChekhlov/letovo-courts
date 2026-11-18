@@ -33,10 +33,13 @@
   </header>
 
   <main class="page">
-    <div id="error-bar" class="error-bar" role="alert" hidden></div>
+    <div id="error-bar" class="error-bar" data-sheet-background hidden>
+      <p id="error-message" role="alert"></p>
+      <button class="quiet-button" type="button" data-action="retry">Обновить</button>
+    </div>
     <section id="view-map" aria-labelledby="map-title">
       <div class="page-heading" data-sheet-background>
-        <div><div class="eyebrow"><span></span> СПОРТИВНЫЕ ПЛОЩАДКИ</div><h1 id="map-title">Где играем<span>?</span></h1></div>
+        <h1 id="map-title">Где играем<span>?</span></h1>
         <div class="map-count"><span class="icon" aria-hidden="true">map</span><span><b id="venue-count"></b> на карте</span></div>
       </div>
       <section id="next-game" class="next-game" aria-label="Ближайшая игра" data-sheet-background hidden></section>

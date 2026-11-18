@@ -109,3 +109,8 @@
   .game-search__form { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .game-search__results { grid-template-columns: minmax(0, 1fr); }
 }
+@media (max-width: 365px) {
+  .game-search__body { padding-inline: 9px; }
+  .game-search__row { padding: 7px 8px; }
+  .game-search__row button { padding-inline: 8px; }
+}
