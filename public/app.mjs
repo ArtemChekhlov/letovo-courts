@@ -1,6 +1,7 @@
 import { drawCampus, pins } from './campus.mjs';
 import { demoRequest } from './demo.mjs';
-import { CLOSE_MINUTE, MINUTE_MS, OPEN_MINUTE, TEAMS, VENUES, moveDate, timeAt, today } from './domain.mjs';
+import { CLOSE_MINUTE, MINUTE_MS, OPEN_MINUTE, TEAMS, TIME_ZONE, VENUES, isDateKey, moveDate, timeAt, today } from './domain.mjs';
+import { mountGameSearch } from './search.mjs';
 
 const telegram = window.Telegram?.WebApp;
 const isDemo = !telegram?.initData && (!telegram?.platform || telegram.platform === 'unknown');
@@ -15,6 +16,7 @@ const mobile = matchMedia('(max-width: 760px)');
 const weekday = new Intl.DateTimeFormat('ru-RU', { weekday: 'long', timeZone: 'UTC' });
 const shortDay = new Intl.DateTimeFormat('ru-RU', { weekday: 'short', timeZone: 'UTC' });
 const longDate = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', timeZone: 'UTC' });
+const moscowTime = new Intl.DateTimeFormat('ru-RU', { hour: '2-digit', minute: '2-digit', timeZone: TIME_ZONE });
 const toDate = (value) => new Date(`${value}T12:00:00Z`);
 const minuteText = (minute) => `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
 const intervalText = ({ startMinute, endMinute }) => `${minuteText(startMinute)}–${minuteText(endMinute)}`;
@@ -24,7 +26,7 @@ const venueFor = (id) => VENUES.find((venue) => venue.id === id);
 const teamFor = (id) => TEAMS.find((team) => team.id === id);
 const telegramHandle = (person) => person?.username ? `@${person.username}` : '';
 const requiresProfile = () => !isDemo && state.profile?.profileComplete === false;
-const blank = { profile: null, bookings: [], friends: [], friendGames: [], requests: [], mine: [] };
+const blank = { profile: null, bookings: [], friends: [], friendGames: [], requests: [], mine: [], waitlist: [] };
 
 let date = isDemo ? moveDate(today(), 1) : today();
 let venue = VENUES[0];
@@ -35,6 +37,7 @@ let loadNumber = 0;
 let pending = false;
 let dialogState = null;
 let toastTimer;
+let gameRefreshTimer;
 let scheduleTarget;
 let promptedForProfile = false;
 let botWriteAccess = Boolean(telegram?.initDataUnsafe?.user?.allows_write_to_pm);
@@ -98,6 +101,7 @@ function dateLine(booking) {
 }
 
 function seatsLeft(booking) {
+  if (Object.hasOwn(booking, 'seatsLeft')) return booking.seatsLeft;
   return Number.isInteger(booking.maxParticipants) && Number.isInteger(booking.participantCount)
     ? Math.max(0, booking.maxParticipants - booking.participantCount)
     : null;
@@ -121,8 +125,23 @@ function bookingDisplay(booking) {
   const requestStatus = {
     pending: 'Заявка отправлена', accepted: 'Ты в игре', declined: 'Заявка отклонена',
   }[booking.myRequest];
-  const description = requestStatus ?? [telegramHandle(booking.host) || booking.host?.name, places].filter(Boolean).join(' · ');
+  const description = waitlistStatus(booking) ?? requestStatus ?? [telegramHandle(booking.host) || booking.host?.name, places].filter(Boolean).join(' · ');
   return [booking.relation === 'friend' ? 'friend' : 'open', label, description, 'chevron_right'];
+}
+
+function waitlistStatus(booking) {
+  if (booking.myWaitlist?.status === 'waiting') return 'Ты в листе ожидания';
+  if (booking.myWaitlist?.status !== 'offered') return null;
+  return booking.myWaitlist.expiresAt > Date.now() ? 'Место свободно для тебя' : 'Время подтверждения вышло';
+}
+
+function waitlistActions(booking) {
+  const id = esc(booking.id);
+  const offered = booking.myWaitlist.status === 'offered' && booking.myWaitlist.expiresAt > Date.now();
+  const exit = `<button class="quiet-button" type="button" data-action="leave-waitlist" data-id="${id}">${offered ? 'Пропустить' : 'Выйти из очереди'}</button>`;
+  return offered
+    ? `<button class="action" type="button" data-action="confirm-waitlist" data-id="${id}">Подтвердить участие</button>${exit}`
+    : exit;
 }
 
 function dayTimeline(now = Date.now()) {
@@ -152,7 +171,8 @@ function renderProfile() {
   $('profile-team').textContent = team?.name ?? 'Летово';
   $('streak-count').textContent = profile.streak;
   $('streak-unit').textContent = plural(profile.streak, ['неделя', 'недели', 'недель']);
-  $('mine-dot').hidden = state.requests.length === 0;
+  $('mine-dot').hidden = state.requests.length === 0 && !(state.waitlist ?? []).some((booking) =>
+    booking.myWaitlist.status === 'offered' && booking.myWaitlist.expiresAt > Date.now());
   $('friends-dot').hidden = !state.friends.some((person) => person.status === 'incoming');
 }
 
@@ -161,6 +181,30 @@ function renderMap() {
     const selected = control.dataset.venue === venue.id;
     control.classList.toggle('is-selected', selected);
     control.setAttribute('aria-pressed', String(selected));
+  }
+}
+
+function renderNextGame() {
+  const container = $('next-game');
+  const now = Date.now();
+  const next = state.mine.filter((booking) => endsAt(booking) > now).sort((a, b) => startsAt(a) - startsAt(b))[0];
+  container.hidden = !next;
+  if (!next) return;
+  const place = venueFor(next.venueId);
+  let playerCount = '';
+  if (next.visibility === 'open' && Number.isInteger(next.participantCount)) {
+    playerCount = next.maxParticipants == null
+      ? ` · ${next.participantCount} ${plural(next.participantCount, ['участник', 'участника', 'участников'])}`
+      : ` · ${next.participantCount} из ${next.maxParticipants} участников`;
+  }
+  const title = startsAt(next) <= now ? 'Игра уже идёт' : 'Ближайшая игра';
+  const markup = `<span class="venue-emblem">${icon(venueIcons[place.id])}</span>
+    <div class="next-game-details"><h2>${title}</h2><strong>${esc(place.name)}</strong><p>${dateTitle(next.date)}, ${dateLine(next)}${playerCount}</p></div>
+    <button type="button" class="secondary" data-action="show-next-game" data-id="${esc(next.id)}">${icon('map')}<span>На карте</span></button>`;
+  if (container.innerHTML !== markup) {
+    const restoreFocus = container.contains(document.activeElement);
+    container.innerHTML = markup;
+    if (restoreFocus) container.querySelector('button').focus({ preventScroll: true });
   }
 }
 
@@ -244,14 +288,41 @@ function renderMine() {
     const label = booking.relation === 'mine'
       ? (booking.visibility === 'closed' ? 'Закрытая бронь' : 'Твоя открытая игра')
       : `Организатор · ${telegramHandle(booking.host) || booking.host?.name || 'Участник'}`;
-    const action = booking.played
+    const actions = booking.played
       ? '<span class="played-label">Сыграно</span>'
       : ended ? `<button class="action" data-action="played" data-id="${esc(booking.id)}">Отметить игру</button>`
-        : !started && booking.relation === 'mine'
-          ? `<button class="danger" data-action="ask-cancel" data-id="${esc(booking.id)}">Отменить бронь</button>` : '';
-    return `<div class="row booking-row"><span class="person"><span class="venue-emblem">${icon(venueIcons[place.id])}</span><span class="person-body"><b>${esc(place.name)}</b><small>${dateLine(booking)} · ${esc(label)}</small></span></span><span class="row-actions">${action}</span></div>`;
+        : started ? ''
+          : booking.relation === 'mine'
+            ? `<button class="danger" data-action="ask-cancel" data-id="${esc(booking.id)}">Отменить бронь</button>`
+            : `<button class="danger" data-action="ask-leave-game" data-id="${esc(booking.id)}">Выйти из игры</button>`;
+    const repeat = booking.relation === 'mine' ? `<button class="secondary" data-action="repeat-booking" data-id="${esc(booking.id)}">Повторить игру</button>` : '';
+    return `<div class="row booking-row"><span class="person"><span class="venue-emblem">${icon(venueIcons[place.id])}</span><span class="person-body"><b>${esc(place.name)}</b><small>${dateLine(booking)} · ${esc(label)}</small></span></span><span class="row-actions">${repeat}${actions}</span></div>`;
   }).join('');
-  $('mine-content').innerHTML = `${incoming ? `<section class="panel"><h2>Хотят сыграть с тобой</h2>${incoming}</section>` : ''}<section class="panel"><h2>Твои игры</h2>${visits || '<p class="hint">Забронируй свободное время на карте или подай заявку на открытую игру.</p>'}</section>`;
+  const waitlist = (state.waitlist ?? []).map((booking) => `<article class="waitlist-card">
+    <div><h3>${esc(venueFor(booking.venueId).name)}</h3><p class="hint">${dateLine(booking)}</p></div>
+    <p class="waitlist-status">${waitlistStatus(booking)}${waitlistDeadline(booking)}</p>
+    <div class="row-actions">${waitlistActions(booking)}</div>
+  </article>`).join('');
+  const markup = `${waitlist ? `<section class="panel"><h2>Лист ожидания</h2>${waitlist}${waitlistBotButton()}</section>` : ''}
+  ${incoming ? `<section class="panel"><h2>Хотят сыграть с тобой</h2>${incoming}</section>` : ''}
+  <section class="panel"><h2>Твои игры</h2>${visits || '<p class="hint">Забронируй свободное время на карте или подай заявку на открытую игру.</p>'}</section>`;
+  if ($('mine-content').innerHTML !== markup) {
+    const active = document.activeElement;
+    const focused = $('mine-content').contains(active) ? [active.dataset.action, active.dataset.id] : null;
+    $('mine-content').innerHTML = markup;
+    if (focused) [...$('mine-content').querySelectorAll('button')].find((button) =>
+      button.dataset.action === focused[0] && button.dataset.id === focused[1])?.focus({ preventScroll: true });
+  }
+}
+
+function waitlistDeadline(booking) {
+  if (booking.myWaitlist.expiresAt > Date.now()) return ` · до ${moscowTime.format(booking.myWaitlist.expiresAt)} МСК`;
+  return '';
+}
+
+function waitlistBotButton() {
+  return !isDemo && state.botAvailable && !botWriteAccess
+    ? '<button class="quiet-button" type="button" data-action="allow-waitlist-bot">Получать предложения в Telegram</button>' : '';
 }
 
 function renderFriends() {
@@ -317,10 +388,32 @@ function renderSettings() {
 function renderAll(options) {
   renderProfile();
   renderMap();
+  renderNextGame();
   renderSchedule(options);
+  gameSearch.render();
   if (tab === 'mine') renderMine();
   if (tab === 'friends') renderFriends();
   if (tab === 'settings') renderSettings();
+  scheduleGameRefresh();
+}
+
+function scheduleGameRefresh() {
+  clearTimeout(gameRefreshTimer);
+  const now = Date.now();
+  const hasWaitlist = state.waitlist?.length > 0;
+  const deadlines = (state.waitlist ?? []).map((booking) => booking.myWaitlist.expiresAt);
+  const gameChanges = state.mine.flatMap((booking) => [startsAt(booking), endsAt(booking)]);
+  const next = Math.min(hasWaitlist ? now + 30_000 : Infinity, ...[...deadlines, ...gameChanges].filter((time) => time > now));
+  if (!Number.isFinite(next)) return;
+  gameRefreshTimer = setTimeout(() => {
+    if (document.visibilityState !== 'visible') return;
+    if (hasWaitlist && !pending) void loadDay();
+    else {
+      renderNextGame();
+      if (tab === 'mine' && !pending) renderMine();
+      scheduleGameRefresh();
+    }
+  }, next - now + 200);
 }
 
 function message(value) {
@@ -409,31 +502,61 @@ function showProfileForm() {
     </form>`);
 }
 
-function showBookingForm(freeEnd) {
+function showBookingForm(freeEnd, preset) {
   if (stateDate !== date) return;
   if (requiresProfile()) { showProfileForm(); return; }
-  const free = dayTimeline().find((item) => !item.id && (freeEnd === undefined || item.endMinute === freeEnd));
-  if (!free) { renderSchedule(); return; }
-  const { startMinute, endMinute } = free;
-  const initialEnd = Math.min(startMinute + 60, endMinute);
-  openDialog(`${dialogHead('Забронировать площадку')}
-    <p class="dialog-p">${esc(venue.name)} · ${longDate.format(toDate(date))}</p>
+  const free = dayTimeline().find((item) => !item.id && (preset
+    ? item.startMinute <= preset.startMinute && preset.endMinute <= item.endMinute
+    : freeEnd === undefined || item.endMinute === freeEnd));
+  if (!free) {
+    renderSchedule();
+    if (preset) message('Время уже недоступно. Найди другой промежуток.');
+    return;
+  }
+  showBookingEditor({
+    venueId: venue.id, date, visibility: 'open', maxParticipants: 4,
+    startMinute: preset?.startMinute ?? free.startMinute,
+    endMinute: preset?.endMinute ?? Math.min(free.startMinute + 60, free.endMinute),
+  }, free);
+}
+
+function repeatBooking(id) {
+  const original = state.mine.find((booking) => booking.id === id && booking.relation === 'mine');
+  if (!original) return;
+  if (requiresProfile()) { showProfileForm(); return; }
+  const current = today();
+  const tomorrow = moveDate(current, 1);
+  const followingWeek = moveDate(original.date, 7);
+  const lastDate = moveDate(current, 14);
+  const date = followingWeek < tomorrow || followingWeek > lastDate ? tomorrow : followingWeek;
+  showBookingEditor({ ...original, date, maxParticipants: original.maxParticipants ?? 4 });
+}
+
+function showBookingEditor(draft, free) {
+  const { venueId, date, visibility, maxParticipants, startMinute, endMinute } = draft;
+  const repeat = !free;
+  const current = today();
+  const place = venueFor(venueId);
+  const venueLine = repeat ? esc(place.name) : `${esc(place.name)} · ${longDate.format(toDate(date))}`;
+  openDialog(`${dialogHead(repeat ? 'Повторить игру' : 'Забронировать площадку')}
+    <p class="dialog-p">${venueLine}</p>
     <form id="booking-time-form" class="booking-time-form" novalidate>
+      ${repeat ? `<label class="booking-date-field">Новая дата<input name="date" type="date" min="${current}" max="${moveDate(current, 14)}" value="${date}" required></label>` : ''}
       <div class="time-fields">
         <label>Начало<input name="start" type="time" required step="60" value="${minuteText(startMinute)}" aria-describedby="free-time"></label>
-        <label>Конец<input name="end" type="time" required step="60" value="${minuteText(initialEnd)}" aria-describedby="free-time"></label>
+        <label>Конец<input name="end" type="time" required step="60" value="${minuteText(endMinute)}" aria-describedby="free-time"></label>
       </div>
-      <p id="free-time" class="dialog-p">Свободно с ${minuteText(startMinute)} до ${minuteText(endMinute)} по Москве.</p>
-      <label class="capacity-field"><span>Максимум участников</span><input name="maxParticipants" type="number" inputmode="numeric" min="1" max="100" step="1" value="4" required aria-describedby="capacity-hint"></label>
+      <p id="free-time" class="dialog-p">${free ? `Площадка свободна с ${minuteText(free.startMinute)} до ${minuteText(free.endMinute)} по Москве.` : 'Время по Москве. Проверим, свободна ли площадка, при подтверждении.'}</p>
+      <label class="capacity-field"><span>Максимум участников</span><input name="maxParticipants" type="number" inputmode="numeric" min="1" max="100" step="1" value="${maxParticipants}" required aria-describedby="capacity-hint"></label>
       <p id="capacity-hint" class="dialog-p">С учётом организатора.</p>
       <div class="visibility-options" role="group" aria-label="Кто может присоединиться">
-        <button type="button" class="visibility" data-visibility="open" aria-pressed="true">${icon('group')} Открытая<small>Можно подать заявку на игру.</small></button>
-        <button type="button" class="visibility" data-visibility="closed" aria-pressed="false">${icon('lock')} Закрытая<small>Состав скрыт, заявки отключены.</small></button>
+        <button type="button" class="visibility" data-visibility="open" aria-pressed="${visibility === 'open'}">${icon('group')} Открытая<small>Можно подать заявку на игру.</small></button>
+        <button type="button" class="visibility" data-visibility="closed" aria-pressed="${visibility === 'closed'}">${icon('lock')} Закрытая<small>Состав скрыт, заявки отключены.</small></button>
       </div>
       <p id="dialog-error" class="dialog-error" role="alert" hidden></p>
       <button type="submit" class="action">${icon('check')} Подтвердить бронь</button>
     </form>`,
-  { venueId: venue.id, date, visibility: 'open' });
+  { venueId, date, visibility, repeat });
 }
 
 function readMinute(value) {
@@ -460,6 +583,13 @@ function submitBooking(form) {
   const startMinute = readMinute(data.get('start'));
   const endMinute = readMinute(data.get('end'));
   const maxParticipants = Number(data.get('maxParticipants'));
+  const { venueId, visibility, repeat } = dialogState;
+  const targetDate = repeat ? data.get('date') : dialogState.date;
+  const current = today();
+  if (!isDateKey(targetDate) || targetDate < current || targetDate > moveDate(current, 14)) {
+    showDialogError('Выбери дату в пределах ближайших двух недель.');
+    return;
+  }
   if (!Number.isFinite(startMinute) || !Number.isFinite(endMinute)) {
     showDialogError('Укажи время начала и конца игры.');
     return;
@@ -468,25 +598,42 @@ function submitBooking(form) {
     showDialogError('Время окончания должно быть позже начала.');
     return;
   }
+  if (startMinute < OPEN_MINUTE || endMinute > CLOSE_MINUTE || timeAt(targetDate, startMinute) <= Date.now()) {
+    showDialogError('Выбери время с 09:00 до 21:00, которое ещё не началось.');
+    return;
+  }
   if (!Number.isInteger(maxParticipants) || maxParticipants < 1 || maxParticipants > 100) {
     showDialogError('Укажи целое число участников от 1 до 100.');
     return;
   }
-  if (dialogState.date !== date || dialogState.venueId !== venue.id) {
+  if (!repeat && (dialogState.date !== date || venueId !== venue.id || stateDate !== date)) {
     showDialogError('Расписание изменилось. Выбери время ещё раз.');
     return;
   }
-  const free = dayTimeline().some((item) => !item.id && item.startMinute <= startMinute && endMinute <= item.endMinute);
-  if (!free) {
-    showDialogError('Выбери свободный промежуток, который ещё не начался.');
+  if (targetDate === stateDate && state.bookings.some((item) =>
+    item.venueId === venueId && item.startMinute < endMinute && item.endMinute > startMinute)) {
+    showDialogError('Площадка занята в это время. Выбери другой промежуток.');
     return;
   }
-  const occupied = state.mine.some((booking) => booking.date === date && booking.startMinute < endMinute && booking.endMinute > startMinute);
+  const occupied = state.mine.some((booking) => booking.date === targetDate && booking.startMinute < endMinute && booking.endMinute > startMinute);
   if (occupied) {
     showDialogError('В это время у тебя уже есть другая игра.');
     return;
   }
-  void act('book', { venueId: venue.id, startMinute, endMinute, maxParticipants, visibility: dialogState.visibility }, 'Площадка забронирована');
+  void act('book', { venueId, startMinute, endMinute, maxParticipants, visibility }, 'Площадка забронирована', targetDate);
+}
+
+async function showNextGame(id, control) {
+  const booking = state.mine.find((item) => item.id === id);
+  if (!booking || pending) return;
+  const mustLoad = stateDate !== booking.date;
+  date = booking.date;
+  selectVenue(booking.venueId, control);
+  if (mustLoad) await loadDay(true);
+  if (date !== booking.date || venue.id !== booking.venueId || tab !== 'map') return;
+  const row = [...$('slots').querySelectorAll('[data-booking-id]')].find((item) => item.dataset.bookingId === id);
+  row?.scrollIntoView({ block: 'nearest' });
+  row?.focus({ preventScroll: true });
 }
 
 function showBooking(id) {
@@ -501,15 +648,21 @@ function showBooking(id) {
   let footer = '';
   if (own && startsLater) footer = `<button class="danger" data-action="ask-cancel" data-id="${esc(booking.id)}">Отменить бронь</button>`;
   else if (markable) footer = `<button class="action" data-action="played" data-id="${esc(booking.id)}">Отметить игру</button>`;
-  else if (!own && !booking.myRequest && startsLater && seatsLeft(booking) !== 0) footer = `<button class="action" data-action="join" data-id="${esc(booking.id)}">${icon('group')} Попроситься в игру</button>`;
-  else if (booking.myRequest) {
+  else if (booking.myWaitlist && startsLater) footer = `<p class="dialog-p">${waitlistStatus(booking)}${waitlistDeadline(booking)}</p><div class="dialog-actions">${waitlistActions(booking)}</div>${waitlistBotButton()}`;
+  else if (booking.myRequest === 'accepted' && startsLater) footer = `<p class="dialog-p">Ты в игре</p><button class="danger" data-action="ask-leave-game" data-id="${esc(booking.id)}">Выйти из игры</button>`;
+  else if (!own && startsLater && seatsLeft(booking) === 0 && booking.maxParticipants >= 2 && (!booking.myRequest || booking.myRequest === 'pending')) {
+    footer = `<p class="dialog-p">Когда появится место, первый в очереди получит время подтвердить участие.</p>
+      <button class="action" data-action="join-waitlist" data-id="${esc(booking.id)}">${icon('notifications')} Встать в лист ожидания</button>`;
+  } else if (!own && !booking.myRequest && startsLater && seatsLeft(booking) !== 0) {
+    footer = `<button class="action" data-action="join" data-id="${esc(booking.id)}">${icon('group')} Попроситься в игру</button>`;
+  } else if (booking.myRequest) {
     const status = { pending: 'Заявка отправлена', accepted: 'Ты в игре', declined: 'Заявка отклонена' }[booking.myRequest];
     footer = `<div class="dialog-p">${status}</div>`;
   }
   const title = own ? 'Твоя бронь' : booking.relation === 'friend' ? 'Бронь друга' : 'Открытая игра';
   const countLine = booking.maxParticipants == null ? '' : `<p class="dialog-p"><strong>${booking.participantCount} из ${booking.maxParticipants}</strong> участников${seatsLeft(booking) === 0 ? ' · мест нет' : ''}</p>`;
-  openDialog(`${dialogHead(title)}<p class="dialog-p">${esc(venue.name)} · ${dateLine(booking)}</p>
-    ${countLine}${personMarkup(booking.host, 'Организатор')}${players.map((person) => personMarkup(person, 'Участник')).join('')}${footer}`);
+  openDialog(`${dialogHead(title)}<p class="dialog-p">${esc(venueFor(booking.venueId).name)} · ${dateLine(booking)}</p>
+    ${countLine}${personMarkup(booking.host, 'Организатор')}${players.map((person) => personMarkup(person, 'Участник')).join('')}${footer}`, { bookingId: id });
 }
 
 async function request({ action, data, date: selectedDate }) {
@@ -537,28 +690,39 @@ async function loadDay(reset = false) {
   try {
     const result = await request({ date: selectedDate });
     if (version !== loadNumber) return;
+    const dialogId = dialogState?.bookingId;
+    const previous = dialogId && state.bookings.find((booking) => booking.id === dialogId);
     state = result;
     stateDate = selectedDate;
     renderAll({ reset });
+    if (previous && appDialog.open) {
+      const updated = state.bookings.find((booking) => booking.id === dialogId);
+      if (!updated) appDialog.close();
+      else if (previous.myWaitlist?.status !== updated.myWaitlist?.status
+        || previous.myWaitlist?.expiresAt !== updated.myWaitlist?.expiresAt
+        || seatsLeft(previous) !== seatsLeft(updated)) showBooking(dialogId);
+    }
     if (!promptedForProfile && requiresProfile() && !appDialog.open) showProfileForm();
   } catch (error) {
     if (version !== loadNumber) return;
     $('error-bar').textContent = error.message;
     $('error-bar').hidden = false;
     renderSchedule();
+    gameSearch.render();
+    scheduleGameRefresh();
   }
 }
 
-async function act(action, data, success) {
+async function act(action, data, success, requestedDate = date) {
   if (pending || !state.profile) return;
   pending = true;
-  const requestedDate = date;
   const version = ++loadNumber;
-  const disabled = [...document.querySelectorAll('button:not(:disabled)')].filter((button) => button.closest('dialog, #mine-content, #friends-content, #settings-content'));
+  const disabled = [...document.querySelectorAll('button:not(:disabled)')].filter((button) => button.closest('dialog, #mine-content, #friends-content, #settings-content, #game-search'));
   disabled.forEach((button) => { button.disabled = true; });
   try {
     const result = await request({ action, data, date: requestedDate });
     if (version === loadNumber) {
+      date = requestedDate;
       state = result;
       stateDate = requestedDate;
       renderAll();
@@ -647,11 +811,20 @@ document.addEventListener('click', (event) => {
     case 'close-dialog': appDialog.close(); break;
     case 'retry': void loadDay(true); break;
     case 'pick-range': showBookingForm(); break;
+    case 'show-next-game': void showNextGame(id, button); break;
+    case 'repeat-booking': repeatBooking(id); break;
     case 'ask-cancel':
       openDialog(`${dialogHead('Отменить бронь?')}<p class="dialog-p">Это время снова станет свободным.</p><button class="danger" data-action="cancel-booking" data-id="${esc(id)}">Да, отменить бронь</button>`);
       break;
     case 'cancel-booking': void act('cancel', { bookingId: id }, 'Бронь отменена'); break;
     case 'join': void act('join', { bookingId: id }, 'Заявка отправлена'); break;
+    case 'join-waitlist': void act('joinWaitlist', { bookingId: id }, 'Ты в листе ожидания. Проверяй «Мои брони».'); break;
+    case 'leave-waitlist': void act('leaveWaitlist', { bookingId: id }, 'Ты вышел из листа ожидания'); break;
+    case 'confirm-waitlist': void act('confirmWaitlist', { bookingId: id }, 'Ты в игре'); break;
+    case 'ask-leave-game':
+      openDialog(`${dialogHead('Выйти из игры?')}<p class="dialog-p">Твоё место освободится.</p><button class="danger" data-action="leave-game" data-id="${esc(id)}">Да, выйти из игры</button>`);
+      break;
+    case 'leave-game': void act('leaveGame', { bookingId: id }, 'Ты вышел из игры'); break;
     case 'accept-join':
     case 'reject-join': void act('reviewJoin', { requestId: id, accept: action === 'accept-join' }, 'Заявка обработана'); break;
     case 'accept-friend':
@@ -664,6 +837,13 @@ document.addEventListener('click', (event) => {
       allowBot(() => {
         renderSettings();
         message('Бот сможет присылать заявки и ответы');
+      });
+      break;
+    case 'allow-waitlist-bot':
+      allowBot(() => {
+        if (tab === 'mine') renderMine();
+        if (dialogState?.bookingId) showBooking(dialogState.bookingId);
+        message('Бот сможет присылать предложения из листа ожидания');
       });
       break;
     case 'reminders': askForReminders(); break;
@@ -737,5 +917,16 @@ $('pins').innerHTML = VENUES.map((place) => {
 $('venue-strip').innerHTML = VENUES.map((place) => `<button type="button" class="venue-button" data-venue="${place.id}">${icon(venueIcons[place.id])}${esc(place.name)}</button>`).join('');
 $('venue-count').textContent = `${VENUES.length} ${plural(VENUES.length, ['площадка', 'площадки', 'площадок'])}`;
 $('mode').hidden = !isDemo;
+const gameSearch = mountGameSearch($('game-search'), {
+  getSnapshot: () => ({ date, stateDate, state, hasError: !$('error-bar').hidden }),
+  chooseDate: (next) => next === date && !$('error-bar').hidden ? void loadDay(true) : chooseDate(next),
+  openBooking: ({ venueId, startMinute, endMinute }) => {
+    if (pending) return;
+    venue = venueFor(venueId);
+    renderMap();
+    renderSchedule({ reset: true });
+    showBookingForm(undefined, { startMinute, endMinute });
+  },
+});
 renderMap();
 void loadDay(true);

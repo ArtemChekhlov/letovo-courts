@@ -11,7 +11,9 @@ const bookingConflicts = {
   booking_player_overlap: "У тебя уже есть бронь или подтверждённая игра, которая пересекается с этим временем.",
   booking_guest_overlap: "У этого игрока уже есть бронь или подтверждённая игра, которая пересекается по времени.",
   booking_capacity_full: "Свободных мест на эту игру уже нет.",
+  booking_waitlisted: "Ты уже в листе ожидания этой игры.",
 };
+const waitlistOfferTime = 15 * 60 * 1000;
 
 const whenRussian = new Intl.DateTimeFormat("ru-RU", {
   day: "numeric", month: "long", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Moscow",
@@ -143,10 +145,11 @@ const friendGameCandidates = `WITH viewer (id, now) AS (VALUES (?, ?)), friend_g
   SELECT b.id FROM viewer v
   JOIN friendships f ON f.status = 'accepted' AND (f.user_a = v.id OR f.user_b = v.id)
   JOIN bookings b ON b.host_id = CASE WHEN f.user_a = v.id THEN f.user_b ELSE f.user_a END
-  JOIN booking_capacity c ON c.booking_id = b.id
+  JOIN booking_availability c ON c.booking_id = b.id
   WHERE b.visibility = 'open' AND b.starts_at > v.now
-    AND (c.max_participants IS NULL OR c.participant_count < c.max_participants)
+    AND (c.seats_left IS NULL OR c.seats_left > 0)
     AND NOT EXISTS (SELECT 1 FROM join_requests j WHERE j.booking_id = b.id AND j.user_id = v.id)
+    AND NOT EXISTS (SELECT 1 FROM active_booking_waitlist w WHERE w.booking_id = b.id AND w.user_id = v.id)
     AND NOT EXISTS (SELECT 1 FROM confirmed_participation h WHERE h.user_id = v.id AND h.date = b.date
       AND h.start_minute < b.end_minute AND h.end_minute > b.start_minute)
   ORDER BY b.starts_at, b.venue_id, b.id LIMIT 4
@@ -156,24 +159,31 @@ async function state(db, id, date, now) {
   const [users, bookings, members, friends, requests, attendance] = await db.batch([
     statement(db, `SELECT id, first_name, last_name, username, photo, team, reminders FROM users WHERE id = ?`, id),
     statement(db, `${friendGameCandidates}
-      SELECT b.*, c.participant_count, g.id IS NOT NULL is_friend_game,
+      SELECT b.*, c.participant_count, c.seats_left, g.id IS NOT NULL is_friend_game,
         p.first_name host_first_name, p.last_name host_last_name,
         p.username host_username, p.photo host_photo, p.team host_team,
-        mine.status my_request, a.booking_id IS NOT NULL played, f.status IS NOT NULL is_friend
+        mine.status my_request, w.id my_waitlist, w.expires_at my_offer_expiry,
+        a.booking_id IS NOT NULL played, f.status IS NOT NULL is_friend
       FROM bookings b JOIN users p ON b.host_id = p.id
-      JOIN booking_capacity c ON c.booking_id = b.id
+      JOIN booking_availability c ON c.booking_id = b.id
       LEFT JOIN friend_games g ON g.id = b.id
       LEFT JOIN join_requests mine ON mine.booking_id = b.id AND mine.user_id = ?
+      LEFT JOIN active_booking_waitlist w ON w.booking_id = b.id AND w.user_id = ?
       LEFT JOIN attendance a ON a.booking_id = b.id AND a.user_id = ?
       LEFT JOIN friendships f ON f.user_a = min(b.host_id, ?) AND f.user_b = max(b.host_id, ?) AND f.status = 'accepted'
       WHERE b.date = ? OR b.host_id = ? OR mine.status = 'accepted' OR g.id IS NOT NULL
-      ORDER BY b.date, b.start_minute, b.venue_id, b.id`, id, now, id, id, id, id, date, id),
+        OR w.id IS NOT NULL
+      ORDER BY b.date, b.start_minute, b.venue_id, b.id`, id, now, id, id, id, id, id, date, id),
     statement(db, `${friendGameCandidates}
       SELECT j.booking_id, p.id, p.first_name, p.last_name, p.username, p.photo, p.team
       FROM join_requests j JOIN users p ON j.user_id = p.id JOIN bookings b ON j.booking_id = b.id
-      WHERE j.status = 'accepted' AND b.visibility = 'open' AND (b.date = ? OR b.host_id = ? OR b.id IN (SELECT id FROM friend_games) OR EXISTS (
-        SELECT 1 FROM join_requests mine WHERE mine.booking_id = b.id AND mine.user_id = ? AND mine.status = 'accepted'))
-      ORDER BY coalesce(p.first_name, p.username, ''), p.last_name, p.id`, id, now, date, id, id),
+      WHERE j.status = 'accepted' AND b.visibility = 'open' AND (b.date = ? OR b.host_id = ?
+        OR b.id IN (SELECT id FROM friend_games) OR EXISTS (
+          SELECT 1 FROM join_requests mine WHERE mine.booking_id = b.id AND mine.user_id = ? AND mine.status = 'accepted'
+        ) OR EXISTS (
+          SELECT 1 FROM active_booking_waitlist w WHERE w.booking_id = b.id AND w.user_id = ?
+        ))
+      ORDER BY coalesce(p.first_name, p.username, ''), p.last_name, p.id`, id, now, date, id, id, id),
     statement(db, `SELECT p.id, p.first_name, p.last_name, p.username, p.photo, p.team,
         CASE WHEN f.status = 'accepted' THEN 'accepted' WHEN f.requested_by = ? THEN 'outgoing' ELSE 'incoming' END status
       FROM friendships f JOIN users p ON p.id = CASE WHEN f.user_a = ? THEN f.user_b ELSE f.user_a END
@@ -206,12 +216,15 @@ async function state(db, id, date, now) {
       relation: isMine ? "mine" : row.is_friend ? "friend" : "other",
       maxParticipants: row.max_participants,
       participantCount: row.participant_count,
+      seatsLeft: row.seats_left,
       host: person({
         id: row.host_id, first_name: row.host_first_name, last_name: row.host_last_name,
         username: row.host_username, photo: row.host_photo, team: row.host_team,
       }),
       participants: membersByBooking.get(row.id) ?? [],
       ...(row.my_request ? { myRequest: row.my_request } : {}),
+      ...(row.my_waitlist ? { myWaitlist: row.my_offer_expiry === null
+        ? { status: "waiting" } : { status: "offered", expiresAt: row.my_offer_expiry } } : {}),
       ...(isMine || row.my_request === "accepted" ? { played: Boolean(row.played) } : {}),
     };
   });
@@ -233,6 +246,7 @@ async function state(db, id, date, now) {
     },
     bookings: allBookings.filter((booking) => booking.date === date),
     mine: allBookings.filter((booking) => booking.relation === "mine" || booking.myRequest === "accepted"),
+    waitlist: allBookings.filter((booking) => booking.myWaitlist),
     friendGames: allBookings.filter((booking) => friendGameIds.has(booking.id)),
     friends: friends.results.map((row) => ({ ...person(row), status: row.status })),
     requests: requests.results.map((row) => ({
@@ -305,6 +319,74 @@ async function reviewJoin(db, id, data, now) {
     WHERE j.id = ? AND j.status <> 'pending' AND b.host_id = ? AND b.visibility = 'open'`, requestId, id).first();
   if (previous) return { status: previous.status, notice: null };
   throw new RequestError(409, "Эта заявка больше недоступна.");
+}
+
+async function joinWaitlist(db, id, data, now) {
+  const bookingId = requiredId(data.bookingId);
+  const [, created] = await db.batch([
+    statement(db, `DELETE FROM booking_waitlist WHERE booking_id = ? AND user_id = ? AND expires_at <= ?`, bookingId, id, now),
+    statement(db, `INSERT INTO booking_waitlist (id, booking_id, user_id)
+      SELECT ?, b.id, ? FROM bookings b JOIN booking_availability c ON c.booking_id = b.id
+      WHERE b.id = ? AND b.visibility = 'open' AND b.host_id <> ? AND b.starts_at > ?
+        AND c.max_participants >= 2 AND c.seats_left = 0
+        AND NOT EXISTS (SELECT 1 FROM join_requests j WHERE j.booking_id = b.id AND j.user_id = ? AND j.status <> 'pending')
+        AND NOT EXISTS (SELECT 1 FROM confirmed_participation p WHERE p.user_id = ? AND p.date = b.date
+          AND p.start_minute < b.end_minute AND p.end_minute > b.start_minute)
+      ON CONFLICT (booking_id, user_id) DO NOTHING RETURNING id`, crypto.randomUUID(), id, bookingId, id, now, id, id),
+    statement(db, `DELETE FROM join_requests WHERE booking_id = ? AND user_id = ? AND status = 'pending'
+      AND EXISTS (SELECT 1 FROM active_booking_waitlist w WHERE w.booking_id = join_requests.booking_id
+        AND w.user_id = join_requests.user_id)`, bookingId, id),
+  ]);
+  if (created.results.length) return;
+  const existing = await statement(db, `SELECT id FROM active_booking_waitlist WHERE booking_id = ? AND user_id = ?`, bookingId, id).first();
+  if (!existing) throw new RequestError(409, "Лист ожидания недоступен. Проверь свободные места и свои игры на это время.");
+}
+
+async function leaveWaitlist(db, id, data) {
+  const bookingId = requiredId(data.bookingId);
+  await statement(db, `DELETE FROM booking_waitlist WHERE booking_id = ? AND user_id = ?`, bookingId, id).run();
+}
+
+async function confirmWaitlist(db, id, match, now) {
+  const filter = match.offerId === undefined ? "booking_id" : "id";
+  const target = requiredId(match.offerId ?? match.bookingId);
+  const created = await statement(db, `INSERT INTO join_requests (id, booking_id, user_id, status)
+    SELECT w.id, w.booking_id, w.user_id, 'accepted' FROM active_booking_waitlist w
+    WHERE w.${filter} = ? AND w.user_id = ? AND w.expires_at > ? AND w.starts_at > ?
+    RETURNING id`, target, id, now, now).first();
+  if (created) return;
+  const existing = await statement(db, `SELECT id FROM join_requests WHERE ${filter} = ? AND user_id = ? AND status = 'accepted'`,
+    target, id).first();
+  if (!existing) throw new RequestError(409, "Это место уже недоступно. Проверь расписание игры.");
+}
+
+async function leaveGame(db, id, data, now) {
+  const bookingId = requiredId(data.bookingId);
+  const removed = await statement(db, `DELETE FROM join_requests WHERE booking_id = ? AND user_id = ? AND status = 'accepted'
+    AND EXISTS (SELECT 1 FROM bookings b WHERE b.id = join_requests.booking_id AND b.starts_at > ?) RETURNING id`,
+    bookingId, id, now).first();
+  if (removed) return;
+  const remaining = await statement(db, `SELECT id FROM join_requests WHERE booking_id = ? AND user_id = ? AND status = 'accepted'`,
+    bookingId, id).first();
+  if (remaining) throw new RequestError(409, "Эта игра уже началась.");
+}
+
+async function reconcileWaitlist(db, now) {
+  await db.batch([
+    statement(db, `DELETE FROM booking_waitlist
+      WHERE NOT EXISTS (SELECT 1 FROM active_booking_waitlist w WHERE w.queue_order = booking_waitlist.queue_order
+        AND w.starts_at > ? AND (w.expires_at IS NULL OR w.expires_at > ?))`, now, now),
+    statement(db, `WITH waiting AS MATERIALIZED (
+        SELECT w.queue_order, w.starts_at, row_number() OVER (PARTITION BY w.booking_id ORDER BY w.queue_order) position,
+          c.max_participants - c.participant_count - (
+            SELECT count(*) FROM active_booking_waitlist held WHERE held.booking_id = w.booking_id AND held.expires_at IS NOT NULL
+          ) capacity
+        FROM active_booking_waitlist w JOIN booking_capacity c ON c.booking_id = w.booking_id
+        WHERE w.expires_at IS NULL AND w.starts_at > ?
+      )
+      UPDATE booking_waitlist SET expires_at = min(?, (SELECT starts_at FROM waiting WHERE waiting.queue_order = booking_waitlist.queue_order))
+      WHERE queue_order IN (SELECT queue_order FROM waiting WHERE position <= capacity)`, now, now + waitlistOfferTime),
+  ]);
 }
 
 async function addFriend(db, id, data) {
@@ -380,7 +462,7 @@ async function requireProfileComplete(db, id) {
 
 async function performAction(db, id, date, action, data, now) {
   if (action === "saveProfile") return saveProfile(db, id, data);
-  const isCleanup = action === "cancel" || action === "removeFriend"
+  const isCleanup = ["cancel", "removeFriend", "leaveGame", "leaveWaitlist"].includes(action)
     || ((action === "reviewJoin" || action === "reviewFriend") && data.accept === false)
     || (action === "settings" && data.reminders === false && data.team === undefined);
   if (!isCleanup) await requireProfileComplete(db, id);
@@ -388,6 +470,10 @@ async function performAction(db, id, date, action, data, now) {
     case "book": return createBooking(db, id, date, data, now);
     case "cancel": return cancelBooking(db, id, data, now);
     case "join": return requestJoin(db, id, data, now);
+    case "joinWaitlist": return joinWaitlist(db, id, data, now);
+    case "leaveWaitlist": return leaveWaitlist(db, id, data);
+    case "confirmWaitlist": return confirmWaitlist(db, id, { bookingId: data.bookingId }, now);
+    case "leaveGame": return leaveGame(db, id, data, now);
     case "reviewJoin": {
       const { status, notice } = await reviewJoin(db, id, data, now);
       if ((status === "accepted") !== data.accept) throw new RequestError(409, "На эту заявку уже ответили.");
@@ -458,6 +544,8 @@ export async function handleApi(request, env, ctx) {
       const notice = await performAction(env.DB, user.id, date, body.action, data, now);
       await dispatchJoinNotice(env, notice, ctx);
     }
+    await reconcileWaitlist(env.DB, now);
+    await dispatchWaitlistNotices(env, now, ctx);
     return reply({
       ...await state(env.DB, user.id, date, now),
       botAvailable: Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_WEBHOOK_SECRET),
@@ -525,7 +613,10 @@ async function dispatchJoinNotice(env, notice, ctx) {
 export async function reviewJoinFromBot(env, userId, requestId, accept, ctx) {
   try {
     if (accept) await requireProfileComplete(env.DB, userId);
-    const { status, notice } = await reviewJoin(env.DB, userId, { requestId, accept }, Date.now());
+    const now = Date.now();
+    const { status, notice } = await reviewJoin(env.DB, userId, { requestId, accept }, now);
+    await reconcileWaitlist(env.DB, now);
+    await dispatchWaitlistNotices(env, now, ctx);
     await dispatchJoinNotice(env, notice, ctx);
     const decision = status === "accepted" ? "принята" : "отклонена";
     return { ok: true, text: `Заявка ${notice ? "" : "уже "}${decision}.` };
@@ -536,6 +627,91 @@ export async function reviewJoinFromBot(env, userId, requestId, accept, ctx) {
     console.error("Telegram join review failed", error?.name);
     return { ok: false, text: "Не удалось ответить на заявку. Попробуй ещё раз." };
   }
+}
+
+export async function reviewWaitlistFromBot(env, userId, offerId, accept, ctx) {
+  try {
+    const now = Date.now();
+    if (accept) {
+      await requireProfileComplete(env.DB, userId);
+      await confirmWaitlist(env.DB, userId, { offerId }, now);
+    } else {
+      const declined = await statement(env.DB, `DELETE FROM booking_waitlist
+        WHERE id = ? AND user_id = ? AND expires_at IS NOT NULL RETURNING id`, offerId, userId).first();
+      if (!declined) throw new RequestError(409, "Это место уже недоступно. Проверь расписание игры.");
+    }
+    await reconcileWaitlist(env.DB, now);
+    await dispatchWaitlistNotices(env, now, ctx);
+    return { ok: true, text: accept ? "Ты в игре!" : "Место передано дальше." };
+  } catch (error) {
+    if (error instanceof RequestError) return { ok: false, text: error.message };
+    const conflict = bookingConflictMessage(error);
+    if (conflict) return { ok: false, text: conflict };
+    console.error("Telegram waitlist review failed", error?.name);
+    return { ok: false, text: "Не удалось ответить. Попробуй ещё раз." };
+  }
+}
+
+async function sendWaitlistNotices(env, now) {
+  const { DB: db } = env;
+  const lease = now + 60_000;
+  const { results: claims } = await statement(db, `WITH ready AS MATERIALIZED (
+      SELECT queue_order FROM active_booking_waitlist
+      WHERE expires_at > ? AND notice_after <= ? ORDER BY starts_at, queue_order LIMIT 12
+    )
+    UPDATE booking_waitlist SET notice_after = ?
+    WHERE queue_order IN (SELECT queue_order FROM ready)
+    RETURNING id, booking_id, user_id, expires_at`, now, now, lease).all();
+  if (!claims.length) return;
+
+  const ids = [...new Set(claims.map((claim) => claim.booking_id))];
+  const { results: bookings } = await statement(db, `SELECT id, venue_id, starts_at, ends_at FROM bookings
+    WHERE id IN (${ids.map(() => "?").join(", ")})`, ...ids).all();
+  const byId = new Map(bookings.map((booking) => [booking.id, booking]));
+  const updates = await Promise.all(claims.map(async (claim) => {
+    const booking = byId.get(claim.booking_id);
+    if (!booking) return null;
+    const venue = venueNames.get(booking.venue_id) ?? "Спортивная площадка";
+    const place = `${venue} · ${whenRussian.format(booking.starts_at)}–${joinTimeRussian.format(booking.ends_at)} (МСК).`;
+    const deadline = joinTimeRussian.format(claim.expires_at);
+    const buttons = [[
+      { text: "Подтвердить", callback_data: `wait:a:${claim.id}` },
+      { text: "Отказаться", callback_data: `wait:d:${claim.id}` },
+    ]];
+    const canAnswerHere = Boolean(env.TELEGRAM_WEBHOOK_SECRET);
+    let retryAt = null;
+    try {
+      const result = await sendBotMessage(env, claim.user_id,
+        `Освободилось место на игру.\n${place}\nПодтверди участие до ${deadline} МСК${canAnswerHere ? "." : " в приложении."}`,
+        canAnswerHere ? { reply_markup: { inline_keyboard: buttons } } : {});
+      if (result.error_code === 429) {
+        const delay = Number(result.parameters?.retry_after);
+        const next = Date.now() + (Number.isFinite(delay) && delay > 0 ? delay : 60) * 1000;
+        if (next < claim.expires_at) retryAt = next;
+      } else if (!result.ok && result.error_code !== 403) {
+        console.warn("Telegram waitlist notice rejected", result.error_code);
+      }
+    } catch (error) {
+      // A timeout can follow successful delivery. Telegram does not expose a delivery idempotency key.
+      console.warn("Telegram waitlist notice failed", error?.name);
+    }
+    return statement(db, `UPDATE booking_waitlist SET notice_after = ? WHERE id = ? AND notice_after = ?`, retryAt, claim.id, lease);
+  }));
+  const deliveries = updates.filter(Boolean);
+  if (deliveries.length) await db.batch(deliveries);
+}
+
+async function dispatchWaitlistNotices(env, now, ctx) {
+  if (!env.TELEGRAM_BOT_TOKEN) return;
+  const delivery = sendWaitlistNotices(env, now).catch((error) => console.warn("Waitlist notification failed", error?.name));
+  if (typeof ctx?.waitUntil === "function") ctx.waitUntil(delivery);
+  else await delivery;
+}
+
+export async function runWaitlist(env, now = Date.now()) {
+  if (!env.DB) return;
+  await reconcileWaitlist(env.DB, now);
+  await dispatchWaitlistNotices(env, now);
 }
 
 export async function sendReminders(env, now = Date.now()) {

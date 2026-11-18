@@ -1,4 +1,4 @@
-import { callTelegramBotApi, handleApi, reviewJoinFromBot, sendBotMessage, sendReminders } from './api.mjs';
+import { callTelegramBotApi, handleApi, reviewJoinFromBot, reviewWaitlistFromBot, runWaitlist, sendBotMessage, sendReminders } from './api.mjs';
 
 const types = {
   '.html': 'text/html; charset=utf-8',
@@ -16,14 +16,15 @@ function sameSecret(actual, expected) {
   return difference === 0;
 }
 
-async function telegramJoinCallback(callback, env, ctx) {
-  const action = typeof callback.data === 'string' && /^join:([ad]):([0-9a-f-]{36})$/.exec(callback.data);
+async function telegramBookingCallback(callback, env, ctx) {
+  const action = typeof callback.data === 'string' && /^(join|wait):([ad]):([0-9a-f-]{36})$/.exec(callback.data);
   const sender = callback.from?.id;
   if (!action || typeof callback.id !== 'string' || !Number.isSafeInteger(sender) || sender <= 0) {
     return new Response(null, { status: 204 });
   }
-  const [, decision, requestId] = action;
-  const result = await reviewJoinFromBot(env, String(sender), requestId, decision === 'a', ctx);
+  const [, kind, decision, requestId] = action;
+  const review = kind === 'wait' ? reviewWaitlistFromBot : reviewJoinFromBot;
+  const result = await review(env, String(sender), requestId, decision === 'a', ctx);
   const responses = [callTelegramBotApi(env, 'answerCallbackQuery', {
     callback_query_id: callback.id,
     text: result.text,
@@ -44,7 +45,7 @@ async function telegramWebhook(request, env, ctx) {
   const authorized = sameSecret(request.headers.get('X-Telegram-Bot-Api-Secret-Token'), env.TELEGRAM_WEBHOOK_SECRET);
   if (!authorized) return new Response(null, { status: 403 });
   const update = await request.json().catch(() => null);
-  if (update?.callback_query) return telegramJoinCallback(update.callback_query, env, ctx);
+  if (update?.callback_query) return telegramBookingCallback(update.callback_query, env, ctx);
   const message = update?.message;
   if (message?.chat?.type !== 'private' || !/^\/start(?:@\w+)?(?:\s|$)/i.test(message.text ?? '')) {
     return new Response(null, { status: 204 });
@@ -61,7 +62,8 @@ async function runReminders(request, env) {
   if (request.method !== 'POST') return new Response(null, { status: 405, headers: { Allow: 'POST' } });
   const expected = env.REMINDER_TRIGGER_SECRET ? `Bearer ${env.REMINDER_TRIGGER_SECRET}` : null;
   if (!sameSecret(request.headers.get('Authorization'), expected)) return new Response(null, { status: 403 });
-  return Response.json(await sendReminders(env));
+  const [counts] = await Promise.all([sendReminders(env), runWaitlist(env)]);
+  return Response.json(counts);
 }
 
 function serveAsset(pathname, assets, method) {
@@ -93,6 +95,7 @@ export function makeWorker(assets) {
     },
     scheduled(event, env, ctx) {
       ctx.waitUntil(sendReminders(env, event.scheduledTime));
+      ctx.waitUntil(runWaitlist(env));
     },
   };
 }

@@ -6,8 +6,8 @@ const port = Number(process.env.PORT || process.argv[2] || 4178);
 const known = new Map([
   ['/', ['index.html', 'text/html']],
   ['/index.html', ['index.html', 'text/html']],
-  ['/style.css', ['style.css', 'text/css']],
-  ...['app', 'domain', 'demo', 'campus'].map((name) => [`/${name}.mjs`, [`${name}.mjs`, 'text/javascript']]),
+  ...['style', 'search'].map((name) => [`/${name}.css`, [`${name}.css`, 'text/css']]),
+  ...['app', 'domain', 'demo', 'campus', 'search'].map((name) => [`/${name}.mjs`, [`${name}.mjs`, 'text/javascript']]),
 ]);
 
 createServer(async (req, res) => {

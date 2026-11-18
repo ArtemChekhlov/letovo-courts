@@ -1,7 +1,8 @@
-import { CLOSE_MINUTE, OPEN_MINUTE, TEAMS, VENUES, isDateKey, moveDate, timeAt, today, weeklyStreak, weekStart } from './domain.mjs';
+import { CLOSE_MINUTE, MINUTE_MS, OPEN_MINUTE, TEAMS, VENUES, isDateKey, moveDate, timeAt, today, weeklyStreak, weekStart } from './domain.mjs';
 
 const STORAGE_KEY = 'letovo-courts-demo-v1';
 const SELF = '100';
+const OFFER_DURATION = 15 * MINUTE_MS;
 const LEGACY_TEAMS = { lime: 'wolves', sky: 'eagles', amber: 'tigers', lilac: 'leopards' };
 const DEMO_PROFILES = {
   [SELF]: { id: SELF, username: 'demo_profile', team: 'wolves' },
@@ -23,7 +24,7 @@ function nextId(db, prefix) {
 function createBooking(db, venueId, date, startMinute, endMinute, visibility, hostId, maxParticipants) {
   const booking = {
     id: nextId(db, 'booking'), venueId, date, startMinute, endMinute, visibility, hostId, maxParticipants,
-    requests: [], playedBy: [],
+    requests: [], waitlist: [], playedBy: [],
   };
   db.bookings.push(booking);
   return booking;
@@ -35,7 +36,7 @@ function createRequest(db, booking, userId, status = 'pending') {
 
 function seedDemo(startDate) {
   const db = {
-    version: 3,
+    version: 4,
     sequence: 0,
     profile: { ...DEMO_PROFILES[SELF], firstName: '', lastName: '', reminders: true },
     friends: { 101: 'accepted', 102: 'accepted', 103: 'incoming', 105: 'outgoing' },
@@ -67,6 +68,8 @@ function seedDemo(startDate) {
   createRequest(db, own, '104');
   const accepted = createBooking(db, 'tennis-2', tomorrow, 1170, 1230, 'open', '102', 2);
   createRequest(db, accepted, SELF, 'accepted');
+  const queued = createBooking(db, 'tennis-1', tomorrow, 660, 705, 'open', '106', 2);
+  queued.waitlist.push({ userId: SELF }, { userId: '103' });
   createBooking(db, 'tennis-2', moveDate(startDate, -1), 1020, 1080, 'closed', SELF, 2);
   const monday = weekStart(startDate);
   for (let ago = 1; ago <= 3; ago += 1) {
@@ -79,7 +82,7 @@ function seedDemo(startDate) {
 function loadDemo(currentDate) {
   try {
     const saved = JSON.parse(globalThis.localStorage?.getItem(STORAGE_KEY) ?? 'null');
-    if (!saved?.profile || !Array.isArray(saved.bookings) || ![1, 2, 3].includes(saved.version)) {
+    if (!saved?.profile || !Array.isArray(saved.bookings) || ![1, 2, 3, 4].includes(saved.version)) {
       return memory ??= seedDemo(currentDate);
     }
     if (saved.version === 1) {
@@ -99,7 +102,10 @@ function loadDemo(currentDate) {
         firstName: settings.firstName ?? '',
         lastName: settings.lastName ?? '',
       };
-      saved.version = 3;
+    }
+    if (saved.version < 4) {
+      for (const booking of saved.bookings) booking.waitlist = [];
+      saved.version = 4;
       saveDemo(saved);
     } else {
       memory = saved;
@@ -142,8 +148,34 @@ function acceptedRequests(booking) {
   return booking.requests.filter(({ status }) => status === 'accepted');
 }
 
-function isFull(booking) {
-  return booking.maxParticipants != null && 1 + acceptedRequests(booking).length >= booking.maxParticipants;
+function seatsLeft(booking) {
+  if (booking.maxParticipants == null) return null;
+  const offers = booking.waitlist.filter(({ expiresAt }) => expiresAt !== undefined).length;
+  return Math.max(0, booking.maxParticipants - 1 - acceptedRequests(booking).length - offers);
+}
+
+function refreshWaitlists(db, now) {
+  let updated = false;
+  for (const booking of db.bookings) {
+    if (!booking.waitlist.length) continue;
+    const start = timeAt(booking.date, booking.startMinute);
+    const active = booking.waitlist.filter(({ userId, expiresAt }) =>
+      start > now && (expiresAt === undefined || expiresAt > now) && !hasPersonalOverlap(db, booking, userId)
+    );
+    if (active.length !== booking.waitlist.length) {
+      booking.waitlist = active;
+      updated = true;
+    }
+    let free = seatsLeft(booking);
+    for (const entry of active) {
+      if (!free) break;
+      if (entry.expiresAt !== undefined) continue;
+      entry.expiresAt = Math.min(start, now + OFFER_DURATION);
+      free -= 1;
+      updated = true;
+    }
+  }
+  return updated;
 }
 
 function visibleBooking(db, booking) {
@@ -157,8 +189,13 @@ function visibleBooking(db, booking) {
     result.participants = acceptedRequests(booking).map(({ userId }) => person(db, userId));
     result.maxParticipants = booking.maxParticipants ?? null;
     result.participantCount = 1 + result.participants.length;
+    result.seatsLeft = seatsLeft(booking);
     const myRequest = requests.find(({ userId }) => userId === SELF);
     if (myRequest) result.myRequest = myRequest.status;
+    const entry = booking.waitlist.find(({ userId }) => userId === SELF);
+    if (entry) result.myWaitlist = entry.expiresAt === undefined
+      ? { status: 'waiting' }
+      : { status: 'offered', expiresAt: entry.expiresAt };
     if (canPlay(booking)) result.played = playedBy.includes(SELF);
   }
   return result;
@@ -195,7 +232,8 @@ function readState(db, date, currentDate, now) {
       db.friends[booking.hostId] === 'accepted' &&
       timeAt(booking.date, booking.startMinute) > now &&
       !booking.requests.some(({ userId }) => userId === SELF) &&
-      !isFull(booking) &&
+      !booking.waitlist.some(({ userId }) => userId === SELF) &&
+      seatsLeft(booking) !== 0 &&
       !mine.some((visit) => overlaps(visit, booking))
     )
     .sort(sortByDateThenStart)
@@ -206,6 +244,8 @@ function readState(db, date, currentDate, now) {
     bookings: bookings.map((booking) => visibleBooking(db, booking)),
     friends,
     friendGames,
+    waitlist: db.bookings.filter((booking) => booking.waitlist.some(({ userId }) => userId === SELF))
+      .sort(sortByDateThenStart).map((booking) => visibleBooking(db, booking)),
     requests,
     mine: mine.map((booking) => visibleBooking(db, booking)),
   };
@@ -263,9 +303,49 @@ function mutate(db, date, action, data, now) {
       const booking = requireBooking(db, data.bookingId);
       if (booking.visibility !== 'open' || booking.hostId === SELF) throw new Error('К этой игре нельзя присоединиться.');
       requireUpcoming(booking, now);
-      if (booking.requests.some(({ userId }) => userId === SELF)) return;
-      if (isFull(booking)) throw new Error('Свободных мест в игре нет.');
+      const request = booking.requests.find(({ userId }) => userId === SELF);
+      if (request?.status === 'declined') throw new Error('Организатор отклонил заявку.');
+      if (request) return;
+      if (booking.waitlist.some(({ userId }) => userId === SELF)) throw new Error('Ты уже в листе ожидания.');
+      if (seatsLeft(booking) === 0) throw new Error('Свободных мест в игре нет.');
       createRequest(db, booking, SELF);
+      return;
+    }
+    case 'joinWaitlist': {
+      const booking = requireBooking(db, data.bookingId);
+      const request = booking.requests.find(({ userId }) => userId === SELF);
+      requireUpcoming(booking, now);
+      if (booking.visibility !== 'open' || canPlay(booking) || (booking.maxParticipants ?? 0) < 2 || request?.status === 'declined') {
+        throw new Error('К очереди на эту игру нельзя присоединиться.');
+      }
+      if (booking.waitlist.some(({ userId }) => userId === SELF)) return;
+      if (seatsLeft(booking) !== 0) throw new Error('В игре есть свободное место. Подай заявку.');
+      if (hasPersonalOverlap(db, booking, SELF)) throw new Error('У тебя уже есть игра в это время.');
+      if (request) booking.requests = booking.requests.filter(({ userId }) => userId !== SELF);
+      booking.waitlist.push({ userId: SELF });
+      return;
+    }
+    case 'leaveWaitlist': {
+      const booking = db.bookings.find(({ id }) => id === data.bookingId);
+      if (booking) booking.waitlist = booking.waitlist.filter(({ userId }) => userId !== SELF);
+      return;
+    }
+    case 'confirmWaitlist': {
+      const booking = requireBooking(db, data.bookingId);
+      if (booking.requests.some(({ userId, status }) => userId === SELF && status === 'accepted')) return;
+      requireUpcoming(booking, now);
+      if (!booking.waitlist.some(({ userId, expiresAt }) => userId === SELF && expiresAt > now)) {
+        throw new Error('Предложение места больше недоступно.');
+      }
+      booking.waitlist = booking.waitlist.filter(({ userId }) => userId !== SELF);
+      createRequest(db, booking, SELF, 'accepted');
+      return;
+    }
+    case 'leaveGame': {
+      const booking = requireBooking(db, data.bookingId);
+      requireUpcoming(booking, now);
+      if (booking.hostId === SELF) throw new Error('Организатор может отменить игру.');
+      booking.requests = booking.requests.filter(({ userId, status }) => userId !== SELF || status !== 'accepted');
       return;
     }
     case 'reviewJoin': {
@@ -275,7 +355,7 @@ function mutate(db, date, action, data, now) {
       const request = booking.requests.find(({ id }) => id === data.requestId);
       if (request.status !== 'pending') return;
       if (typeof data.accept !== 'boolean') throw new Error('Выбери ответ на заявку.');
-      if (data.accept && isFull(booking)) throw new Error('Свободных мест в игре нет.');
+      if (data.accept && seatsLeft(booking) === 0) throw new Error('Свободных мест в игре нет.');
       if (data.accept && hasPersonalOverlap(db, booking, request.userId)) throw new Error('У игрока уже есть игра в это время.');
       request.status = data.accept ? 'accepted' : 'declined';
       return;
@@ -335,8 +415,10 @@ export function demoRequest({ date, action, data = {} } = {}) {
     throw new Error('Выбери день в пределах двух недель.');
   }
   const db = loadDemo(currentDate);
+  if (refreshWaitlists(db, now)) saveDemo(db);
   if (action) {
     mutate(db, date, action, data, now);
+    refreshWaitlists(db, now);
     saveDemo(db);
   }
   return readState(db, date, currentDate, now);
