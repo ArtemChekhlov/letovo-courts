@@ -5,8 +5,7 @@ import { mountGameSearch } from './search.mjs';
 
 const telegram = window.Telegram?.WebApp;
 const isDemo = !telegram?.initData && (!telegram?.platform || telegram.platform === 'unknown');
-const venueIcons = { stadium: 'sports_soccer', 'tennis-1': 'sports_tennis', 'tennis-2': 'sports_tennis', multi: 'sports_basketball' };
-const pinNames = { stadium: 'Стадион', 'tennis-1': 'Корт 1', 'tennis-2': 'Корт 2', multi: 'Баскетбол' };
+const venueIcons = Object.fromEntries(VENUES.map((place) => [place.id, place.icon]));
 const tabNames = ['map', 'mine', 'friends', 'settings'];
 const $ = (id) => document.getElementById(id);
 const appDialog = $('dialog');
@@ -478,6 +477,7 @@ function selectVenue(id, control) {
   if (!next) return;
   venue = next;
   renderMap();
+  revealVenue(id);
   if (mobile.matches) {
     scheduleTarget = control;
     document.body.classList.add('schedule-open');
@@ -488,6 +488,43 @@ function selectVenue(id, control) {
   }
   renderSchedule({ reset: true });
   resetBackButton();
+}
+
+function revealVenue(id) {
+  const point = pins[id];
+  const viewport = $('map-viewport');
+  const map = $('map-pan');
+  const x = point.x * map.offsetWidth;
+  const y = point.y * map.offsetHeight;
+  const margin = 80;
+  if (x < viewport.scrollLeft + margin || x > viewport.scrollLeft + viewport.clientWidth - margin
+    || y < viewport.scrollTop + margin || y > viewport.scrollTop + viewport.clientHeight - margin) {
+    viewport.scrollTo({
+      left: x - viewport.clientWidth / 2,
+      top: y - viewport.clientHeight / 2,
+      behavior: 'instant',
+    });
+  }
+}
+
+function zoomMap(change) {
+  const map = $('map-pan');
+  const viewport = $('map-viewport');
+  const oldWidth = map.offsetWidth;
+  const oldHeight = map.offsetHeight;
+  const centerX = (viewport.scrollLeft + viewport.clientWidth / 2) / oldWidth;
+  const centerY = (viewport.scrollTop + viewport.clientHeight / 2) / oldHeight;
+  const width = change === 0 ? viewport.clientWidth : Math.max(viewport.clientWidth, Math.min(1600, oldWidth + change));
+  map.style.setProperty('--map-width', `${width}px`);
+  map.classList.toggle('is-overview', width < 720);
+  viewport.classList.toggle('is-overview', width <= viewport.clientWidth);
+  viewport.scrollTo({
+    left: centerX * map.offsetWidth - viewport.clientWidth / 2,
+    top: centerY * map.offsetHeight - viewport.clientHeight / 2,
+    behavior: 'instant',
+  });
+  document.querySelector('[data-action="map-zoom-out"]').disabled = width <= viewport.clientWidth;
+  document.querySelector('[data-action="map-zoom-in"]').disabled = width >= 1600;
 }
 
 function closeSchedule(restore = true) {
@@ -837,6 +874,9 @@ document.addEventListener('click', (event) => {
     return;
   }
   switch (action) {
+    case 'map-overview': zoomMap(0); break;
+    case 'map-zoom-out': zoomMap(-180); break;
+    case 'map-zoom-in': zoomMap(180); break;
     case 'day-before': chooseDate(moveDate(date, -1)); break;
     case 'day-after': chooseDate(moveDate(date, 1)); break;
     case 'close-schedule': closeSchedule(); break;
@@ -959,12 +999,31 @@ document.addEventListener('visibilitychange', () => {
 drawCampus($('campus'));
 $('pins').innerHTML = VENUES.map((place) => {
   const point = pins[place.id];
-  return `<button type="button" class="pin" data-venue="${place.id}" style="left:${point.x * 100}%;top:${point.y * 100}%" aria-label="${esc(place.name)}">
-    <span class="pin-icon">${icon(venueIcons[place.id])}</span><span class="pin-name">${pinNames[place.id]}</span></button>`;
+  return `<button type="button" class="pin" data-venue="${place.id}" style="left:${point.x * 100}%;top:${point.y * 100}%;--court-color:${place.color}" aria-label="${esc(place.name)}">
+    <span class="pin-icon">${icon(place.icon)}</span><span class="pin-name">${esc(place.shortName)}</span></button>`;
 }).join('');
-$('venue-strip').innerHTML = VENUES.map((place) => `<button type="button" class="venue-button" data-venue="${place.id}">${icon(venueIcons[place.id])}${esc(place.name)}</button>`).join('');
+$('venue-strip').innerHTML = VENUES.map((place) => `<button type="button" class="venue-button" data-venue="${place.id}" style="--court-color:${place.color}">${icon(place.icon)}${esc(place.shortName)}</button>`).join('');
 $('venue-count').textContent = `${VENUES.length} ${plural(VENUES.length, ['площадка', 'площадки', 'площадок'])}`;
 $('mode').hidden = !isDemo;
+const mapViewport = $('map-viewport');
+let mapDrag = null;
+mapViewport.addEventListener('pointerdown', (event) => {
+  if (event.pointerType !== 'mouse' || event.button !== 0 || event.target.closest('button')) return;
+  mapDrag = { x: event.clientX, y: event.clientY, left: mapViewport.scrollLeft, top: mapViewport.scrollTop };
+  mapViewport.setPointerCapture(event.pointerId);
+  mapViewport.classList.add('is-dragging');
+});
+mapViewport.addEventListener('pointermove', (event) => {
+  if (!mapDrag) return;
+  mapViewport.scrollLeft = mapDrag.left + mapDrag.x - event.clientX;
+  mapViewport.scrollTop = mapDrag.top + mapDrag.y - event.clientY;
+});
+function stopMapDrag() {
+  mapDrag = null;
+  mapViewport.classList.remove('is-dragging');
+}
+mapViewport.addEventListener('pointerup', stopMapDrag);
+mapViewport.addEventListener('pointercancel', stopMapDrag);
 const gameSearch = mountGameSearch($('game-search'), {
   getSnapshot: () => ({ date, stateDate, state, hasError: !$('error-bar').hidden }),
   chooseDate: (next) => next === date && !$('error-bar').hidden ? void loadDay(true) : chooseDate(next),
@@ -977,4 +1036,5 @@ const gameSearch = mountGameSearch($('game-search'), {
   },
 });
 renderMap();
+revealVenue(venue.id);
 void loadDay(true);

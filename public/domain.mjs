@@ -1,10 +1,15 @@
 export const TIME_ZONE = 'Europe/Moscow';
 
 export const VENUES = [
-  { id: 'stadium', name: 'Стадион', sport: 'Футбол', detail: 'Футбольное поле и беговые дорожки' },
-  { id: 'tennis-1', name: 'Теннисный корт 1', sport: 'Теннис', detail: 'Открытый теннисный корт' },
-  { id: 'tennis-2', name: 'Теннисный корт 2', sport: 'Теннис', detail: 'Открытый теннисный корт' },
-  { id: 'multi', name: 'Универсальная площадка', sport: 'Баскетбол · Волейбол', detail: 'Открытая площадка для баскетбола и волейбола' },
+  { id: 'stadium', name: 'Стадион', shortName: 'Стадион', sport: 'Футбол', detail: 'Футбольное поле и беговые дорожки', icon: 'sports_soccer', color: '#acd84b' },
+  { id: 'tennis-1', name: 'Теннисный корт 1', shortName: 'Корт 1', sport: 'Теннис', detail: 'Первый корт над трибунами стадиона', icon: 'sports_tennis', color: '#f7d750' },
+  { id: 'tennis-2', name: 'Теннисный корт 2', shortName: 'Корт 2', sport: 'Теннис', detail: 'Второй корт над трибунами стадиона', icon: 'sports_tennis', color: '#f7d750' },
+  { id: 'multi', name: 'Баскетбольная площадка 1', shortName: 'Баскетбол 1', sport: 'Баскетбол', detail: 'У верхнего корпуса, рядом с парковкой', icon: 'sports_basketball', color: '#f5a15c' },
+  { id: 'basketball-2', name: 'Баскетбольная площадка 2', shortName: 'Баскетбол 2', sport: 'Баскетбол', detail: 'У нижнего корпуса, ближе к стадиону', icon: 'sports_basketball', color: '#f5a15c' },
+  { id: 'basketball-3', name: 'Баскетбольная площадка 3', shortName: 'Баскетбол 3', sport: 'Баскетбол', detail: 'У нижних корпусов, справа', icon: 'sports_basketball', color: '#f5a15c' },
+  { id: 'volleyball', name: 'Волейбольная площадка', shortName: 'Волейбол', sport: 'Волейбол', detail: 'Слева от футбольного поля, внутри бегового кольца', icon: 'sports_volleyball', color: '#6fd7ef' },
+  { id: 'workout-1', name: 'Турники 1', shortName: 'Турники 1', sport: 'Турники', detail: 'Рядом с теннисными кортами', icon: 'fitness_center', color: '#eb78b2' },
+  { id: 'workout-2', name: 'Турники 2', shortName: 'Турники 2', sport: 'Турники', detail: 'У крайнего правого корпуса', icon: 'fitness_center', color: '#eb78b2' },
 ];
 
 export const OPEN_MINUTE = 9 * 60;
