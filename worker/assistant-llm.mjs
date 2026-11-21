@@ -1,6 +1,7 @@
 const aiChatUrl = "https://llm.letovo.site/api/chat/completions", aiSttUrl = "https://llm.letovo.site/api/v1/audio/transcriptions";
 const aiModel = "deepseek-v4-flash", aiMaxBytes = 8 * 1024 * 1024;
-const aiIntents = new Set(["search", "book", "cancel", "invite", "chat"]), aiAudiences = new Set(["all", "friends"]), aiVisibilities = new Set(["open", "closed"]);
+const aiIntents = new Set(["search", "book", "cancel", "invite", "chat", "reschedule", "repeat", "leave", "list"]), aiAudiences = new Set(["all", "friends"]), aiVisibilities = new Set(["open", "closed"]);
+const aiFormats = new Set(["casual", "competitive"]), aiSkills = new Set(["any", "beginner", "intermediate", "advanced"]);
 const aiFail = (message) => { throw new Error(message); };
 const aiClean = (value, max) => typeof value === "string" ? value.trim().slice(0, max) : "";
 function aiDate(value) {
@@ -31,8 +32,10 @@ function aiValidatePlan(value) {
   if (!intent) aiFail("В плане не указан intent.");
   if (!reply) aiFail("В плане нет ответа пользователю.");
   const plan = {
-    intent, date: aiDate(value.date), sport: aiString(value.sport, "sport", 40), venueId: aiString(value.venueId, "venueId", 80),
+    intent, date: aiDate(value.date), sourceDate: aiDate(value.sourceDate), sport: aiString(value.sport, "sport", 40), venueId: aiString(value.venueId, "venueId", 80),
+    gameFormat: aiEnum(value.gameFormat, "gameFormat", aiFormats), skillLevel: aiEnum(value.skillLevel, "skillLevel", aiSkills),
     startMinute: aiInt(value.startMinute, "startMinute", 0, 1439), endMinute: aiInt(value.endMinute, "endMinute", 1, 1440),
+    sourceStartMinute: aiInt(value.sourceStartMinute, "sourceStartMinute", 0, 1439),
     duration: aiInt(value.duration, "duration", 1, 120), maxParticipants: aiInt(value.maxParticipants, "maxParticipants", 1, 100),
     minParticipants: aiInt(value.minParticipants, "minParticipants", 1, 100), audience: aiEnum(value.audience, "audience", aiAudiences),
     visibility: aiEnum(value.visibility, "visibility", aiVisibilities), username: null, bookingId: aiString(value.bookingId, "bookingId", 100), reply,
@@ -44,8 +47,8 @@ function aiValidatePlan(value) {
   }
   if (plan.startMinute != null && plan.endMinute != null) {
     if (plan.endMinute <= plan.startMinute) aiFail("Конец игры должен быть позже начала.");
-    if (intent === "book" && plan.endMinute - plan.startMinute > 120) aiFail("Игра не может длиться больше 120 минут.");
-    if (plan.duration == null && intent === "book") plan.duration = plan.endMinute - plan.startMinute;
+    if (["book", "reschedule", "repeat"].includes(intent) && plan.endMinute - plan.startMinute > 120) aiFail("Игра не может длиться больше 120 минут.");
+    if (plan.duration == null && ["book", "reschedule", "repeat"].includes(intent)) plan.duration = plan.endMinute - plan.startMinute;
   } else if (plan.startMinute != null && plan.duration != null) plan.endMinute = plan.startMinute + plan.duration;
   if (plan.maxParticipants != null && plan.minParticipants != null && plan.minParticipants > plan.maxParticipants) aiFail("Минимум игроков больше максимума.");
   if (intent === "book" && (plan.date == null || plan.startMinute == null || plan.duration == null)) aiFail("Для брони нужны точные дата, время и длительность.");
@@ -57,18 +60,23 @@ export async function aiPlan(text, context, history, env) {
   if (!env?.LETOVO_API_KEY) aiFail("Сервис ассистента не настроен.");
   const currentDate = aiDate(context?.currentDate);
   if (!currentDate) aiFail("Не удалось определить текущую дату.");
-  const safeContext = JSON.stringify({ currentDate, mine: Array.isArray(context?.mine) ? context.mine.slice(0, 30) : [], venues: Array.isArray(context?.venues) ? context.venues.slice(0, 30) : [] }).slice(0, 12000);
+  const safeContext = JSON.stringify({ currentDate, mine: Array.isArray(context?.mine) ? context.mine.slice(0, 30) : [], recent: Array.isArray(context?.recent) ? context.recent.slice(0, 10).map((game) => ({ id: game?.id, venueId: game?.venueId, date: game?.date, startMinute: game?.startMinute, endMinute: game?.endMinute, visibility: game?.visibility, relation: "mine" })) : [], venues: Array.isArray(context?.venues) ? context.venues.slice(0, 30) : [] }).slice(0, 12000);
   const safeHistory = (Array.isArray(history) ? history : []).slice(-10).map((item) => ({ role: item?.role === "assistant" ? "assistant" : "user", content: aiClean(item?.content, 800) }));
   const system = [
     "Ты планировщик спортивных броней школы Летово. Отвечай по-русски, кратко и ясно.",
     `Текущая дата (МСК): ${currentDate}, время: ${context?.currentTime ?? "не указано"}. Часы работы площадок 09:00–21:00.`,
-    "Верни только JSON-объект с полями: intent (search|book|cancel|invite|chat), date (YYYY-MM-DD|null), sport, venueId, startMinute, endMinute, duration, maxParticipants, minParticipants, audience (all|friends|null), visibility (open|closed|null), username, bookingId, reply.",
+    "Верни только JSON-объект с полями: intent (search|book|cancel|invite|chat|reschedule|repeat|leave|list), date (YYYY-MM-DD|null), sourceDate (YYYY-MM-DD|null), sport, venueId, startMinute, sourceStartMinute, endMinute, duration, gameFormat (casual|competitive|null), skillLevel (any|beginner|intermediate|advanced|null), maxParticipants, minParticipants, audience (all|friends|null), visibility (open|closed|null), username, bookingId, reply.",
     "Используй только факты из context: свои брони mine и публичные venues. Не придумывай площадки, расписание школы, занятия, чужие личности или брони.",
     "intent=book только если пользователь явно просит забронировать и назвал точные дату, время начала и длительность. Если чего-то не хватает или запрос можно понять как поиск, используй intent=search и предложи варианты, не считай бронь созданной.",
     "intent=invite только при явном @username в сообщении и известной bookingId из своих броней. Ничего не выдумывай.",
     "intent=cancel — пользователь явно просит отменить свою бронь (отмени, сними бронь, хочу отменить), в том числе после распознавания голоса. Это отдельное действие, не поиск и не новая бронь. Не выбирай произвольно одну из нескольких броней: заполняй только названные пользователем дату, время, спорт и площадку, остальные поля null. bookingId указывай только из mine и только если пользователь однозначно выбрал эту бронь. Не утверждай, что отмена уже выполнена. Вопрос «как отменить», просьба «не отменяй» и «пока не отменяй» — intent=chat с пояснением, без отмены.",
     "sport — точное название из venues (Футбол, Теннис, Баскетбол, Волейбол, Турники). Для поиска endMinute может обозначать конец окна; duration — отдельная длительность игры. Не преобразуй окно в длительность. Если пользователь не указал максимум участников, оставь null: сервер использует его настройки. Школьные уроки и секции пока неизвестны.",
-    "reply — краткий следующий шаг для пользователя. Если бронь не создана, не утверждай, что она создана.",
+    "intent=reschedule — организатор явно просит перенести свою будущую игру. date и startMinute — новая дата и время; если не названы, оставь null для уточнения; duration по умолчанию равна исходной длительности. sourceDate/sourceStartMinute/bookingId помогают найти исходную игру и не являются целью. bookingId бери только из mine и только при однозначном выборе; иначе оставь null.",
+    "intent=repeat — организатор явно просит повторить свою прошлую или будущую игру. date — дата новой игры, обязательна. Если startMinute не назван, оставь его null: сервер возьмёт исходное время. sourceDate/sourceStartMinute указывают исходную игру. Для «последней игры» сначала используй recent. Если date не названа, оставь null: сервер уточнит дату. Не путай исходную дату с новой.",
+    "intent=leave — принятый гость явно просит выйти из чужой игры. bookingId только из mine/context при однозначном выборе. Для leave date/startMinute относятся к исходной игре: заполни также sourceDate/sourceStartMinute, если они названы. «Убери меня из состава» и «я не смогу прийти, выйди из игры» — leave, а не cancel.",
+    "intent=list — пользователь просит список своих предстоящих игр/броней (мои игры, покажи брони). Другие поля null.",
+    "Не выполняй массовые действия и не выбирай бронь наугад. Вопросы «как перенести/повторить/выйти», отрицания «не переноси/не повторяй/не выходи» — intent=chat без изменений.",
+    "reply — краткий следующий шаг для пользователя. Если действие не выполнено, не утверждай, что оно выполнено.",
   ].join("\n");
   const response = await fetch(aiChatUrl, {
     method: "POST", redirect: "manual", signal: AbortSignal.timeout(60000),

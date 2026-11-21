@@ -1,4 +1,4 @@
-import { ACHIEVEMENTS, BOOKING_EXTENSION_MINUTES, CLOSE_MINUTE, MAX_VENUE_WATCHES, MINUTE_MS, OPEN_MINUTE, TEAMS, VENUES, achievementStats, bookingDurationLimit, bookingPreferences, findWatchWindow, isDateKey, moveDate, sportsProgress, timeAt, today, weekStart, weeklyStreak } from "../public/domain.mjs";
+import { ACHIEVEMENTS, BOOKING_EXTENSION_MINUTES, CLOSE_MINUTE, MAX_VENUE_WATCHES, MINUTE_MS, OPEN_MINUTE, TEAMS, VENUES, GAME_FORMATS, SKILL_LEVELS, skillLevelName, sportsSkills, achievementStats, bookingDurationLimit, bookingPreferences, findWatchWindow, isDateKey, moveDate, sportsProgress, timeAt, today, weekStart, weeklyStreak } from "../public/domain.mjs";
 
 const encoder = new TextEncoder();
 const telegramPublicKey = "e7bf03a2fa4602af4580703d88dda5bb59f32ed8b02a56c187fe7d34caed242d";
@@ -164,7 +164,7 @@ const friendGameCandidates = `WITH viewer (id, now) AS (VALUES (?, ?)), friend_g
 
 async function state(db, id, date, now) {
   const [users, bookings, members, friends, requests, attendance, awards, watches] = await db.batch([
-    statement(db, `SELECT id, first_name, last_name, username, photo, team, reminders, notification_mode, show_sports_progress, booking_preferences FROM users WHERE id = ?`, id),
+    statement(db, `SELECT id, first_name, last_name, username, photo, team, reminders, notification_mode, show_sports_progress, booking_preferences, sports_skills FROM users WHERE id = ?`, id),
     statement(db, `${friendGameCandidates}
       SELECT b.*, c.participant_count, c.seats_left, g.id IS NOT NULL is_friend_game,
         p.first_name host_first_name, p.last_name host_last_name,
@@ -233,6 +233,7 @@ async function state(db, id, date, now) {
     return {
       ...base,
       audience: row.audience, minParticipants: row.min_participants,
+      gameFormat: row.game_format, skillLevel: row.skill_level,
       revision: row.revision, rescheduledAt: row.rescheduled_at,
       finishedAt: row.finished_at, originalEndMinute: row.original_end_minute, extendedAt: row.extended_at,
       confirmedCount: row.confirmed_count, myConfirmation: row.my_confirmation ? "yes" : null,
@@ -273,6 +274,7 @@ async function state(db, id, date, now) {
       notificationMode: player.notification_mode,
       showSportsProgress: Boolean(player.show_sports_progress),
       bookingPreferences: bookingPreferences(player.booking_preferences),
+      sportsSkills: sportsSkills(player.sports_skills),
       streak: weeklyStreak(playedDates, current),
       playedThisWeek: playedDates.some((played) => played >= start && played <= current),
     },
@@ -309,12 +311,12 @@ async function readPlayerProfile(db, viewerId, targetId, now) {
   if (typeof targetId !== "string" || !/^[1-9]\d{0,19}$/.test(targetId)) {
     throw new RequestError(400, "Выбери профиль игрока.");
   }
-  const row = await statement(db, `SELECT id, first_name, last_name, username, photo, team, show_sports_progress
+  const row = await statement(db, `SELECT id, first_name, last_name, username, photo, team, show_sports_progress, sports_skills
     FROM users WHERE id = ?`, targetId).first();
   if (!row) throw new RequestError(404, "Этот игрок ещё не открыл приложение.");
   const isSelf = viewerId === row.id;
   const visible = isSelf || Boolean(row.show_sports_progress);
-  const profile = { ...person(row), isSelf, progressVisible: visible };
+  const profile = { ...person(row), isSelf, progressVisible: visible, ...(visible ? { sportsSkills: sportsSkills(row.sports_skills) } : {}) };
   if (!visible) return { profile, sportsProgress: null, achievements: [] };
   const [games, awards] = await db.batch([
     playedGamesStatement(db, targetId, now),
@@ -356,6 +358,10 @@ function requiredId(value) {
 
 async function createBooking(db, id, date, data, now) {
   const { venueId, startMinute, endMinute, visibility, maxParticipants } = data;
+  const gameFormat = data.gameFormat ?? "casual", skillLevel = data.skillLevel ?? "any";
+  if (!GAME_FORMATS.some(item => item.id === gameFormat) || !SKILL_LEVELS.some(item => item.id === skillLevel)) {
+    throw new RequestError(400, "Выбери формат и уровень игры.");
+  }
   const audience = visibility === "closed" ? "all" : data.audience ?? "all";
   const minParticipants = visibility === "closed" ? 1 : data.minParticipants ?? 1;
   if (!venueNames.has(venueId) || !["open", "closed"].includes(visibility)) {
@@ -383,17 +389,18 @@ async function createBooking(db, id, date, data, now) {
     throw new RequestError(403, "Повторить можно только свою игру.");
   }
   const candidateId = crypto.randomUUID();
-  await statement(db, `WITH desired (id, venue_id, date, start_minute, end_minute, starts_at, ends_at, visibility, host_id, max_participants, audience, min_participants, source_booking_id)
-    AS (VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?))
-    INSERT INTO bookings (id, venue_id, date, start_minute, end_minute, starts_at, ends_at, visibility, host_id, max_participants, audience, min_participants, source_booking_id)
+  await statement(db, `WITH desired (id, venue_id, date, start_minute, end_minute, starts_at, ends_at, visibility, host_id, max_participants, audience, min_participants, source_booking_id, game_format, skill_level)
+    AS (VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?))
+    INSERT INTO bookings (id, venue_id, date, start_minute, end_minute, starts_at, ends_at, visibility, host_id, max_participants, audience, min_participants, source_booking_id, game_format, skill_level)
     SELECT d.* FROM desired d WHERE NOT EXISTS (
       SELECT 1 FROM bookings b WHERE b.venue_id = d.venue_id AND b.date = d.date
         AND b.start_minute = d.start_minute AND b.end_minute = d.end_minute
         AND b.visibility = d.visibility AND b.host_id = d.host_id AND b.max_participants = d.max_participants
         AND b.audience = d.audience AND b.min_participants = d.min_participants AND b.source_booking_id IS d.source_booking_id
-    )`, candidateId, venueId, date, startMinute, endMinute, starts, timeAt(date, endMinute), visibility, id, maxParticipants, audience, minParticipants, sourceId).run();
+        AND b.game_format = d.game_format AND b.skill_level = d.skill_level
+    )`, candidateId, venueId, date, startMinute, endMinute, starts, timeAt(date, endMinute), visibility, id, maxParticipants, audience, minParticipants, sourceId, gameFormat, skillLevel).run();
   await statement(db, `UPDATE users SET booking_preferences = ? WHERE id = ?`, JSON.stringify({
-    duration: endMinute - startMinute, maxParticipants, minParticipants, audience, visibility,
+    duration: endMinute - startMinute, maxParticipants, minParticipants, audience, visibility, gameFormat, skillLevel,
   }), id).run();
 }
 
@@ -673,16 +680,22 @@ async function markPlayed(db, id, data, now) {
   if (!played) throw new RequestError(409, "Можно отметить только своё закончившееся занятие.");
 }
 
-async function updateSettings(db, id, { team, reminders, showSportsProgress, notificationMode }) {
+async function updateSettings(db, id, { team, reminders, showSportsProgress, notificationMode, sportsSkills: skills }) {
+  if (skills !== undefined) {
+    if (!skills || typeof skills !== "object" || Array.isArray(skills) || Object.keys(skills).length > 5
+      || Object.entries(skills).some(([sport, level]) => !VENUES.some(v => v.sport === sport) || !["beginner", "intermediate", "advanced"].includes(level))) {
+      throw new RequestError(400, "Выбери уровень навыка для каждого вида спорта или оставь его неуказанным.");
+    }
+  }
   if (team !== undefined && team !== "" && !teamIds.has(team)) throw new RequestError(400, "Такой команды нет.");
   if (reminders !== undefined && typeof reminders !== "boolean") throw new RequestError(400, "Неверная настройка напоминаний.");
   if (notificationMode !== undefined && !["all", "important", "none"].includes(notificationMode)) throw new RequestError(400, "Выбери режим рассылки.");
   if (showSportsProgress !== undefined && typeof showSportsProgress !== "boolean") throw new RequestError(400, "Проверь видимость спортивного прогресса.");
   const mode = notificationMode ?? (reminders === undefined ? undefined : reminders ? "all" : "none");
   await statement(db, `UPDATE users SET team = coalesce(?, team), reminders = coalesce(?, reminders),
-    notification_mode = coalesce(?, notification_mode), show_sports_progress = coalesce(?, show_sports_progress) WHERE id = ?`,
+    notification_mode = coalesce(?, notification_mode), show_sports_progress = coalesce(?, show_sports_progress), sports_skills = coalesce(?, sports_skills) WHERE id = ?`,
     team ?? null, mode === undefined ? null : Number(mode !== "none"), mode ?? null,
-    showSportsProgress === undefined ? null : Number(showSportsProgress), id).run();
+    showSportsProgress === undefined ? null : Number(showSportsProgress), skills === undefined ? null : JSON.stringify(skills), id).run();
 }
 
 function profileNamePart(value, label) {
@@ -710,8 +723,8 @@ async function performAction(db, id, date, action, data, now) {
   const isCleanup = ["cancel", "removeFriend", "leaveGame", "leaveWaitlist", "removeWatch"].includes(action)
     || (action === "confirmAttendance" && data.attending === false)
     || ((action === "reviewJoin" || action === "reviewFriend") && data.accept === false)
-    || (action === "settings" && (data.notificationMode === "none" || (data.reminders === false && data.notificationMode === undefined)) && data.team === undefined && data.showSportsProgress === undefined)
-    || (action === "settings" && data.showSportsProgress === false && data.team === undefined && data.reminders === undefined && data.notificationMode === undefined);
+    || (action === "settings" && (data.notificationMode === "none" || (data.reminders === false && data.notificationMode === undefined)) && data.team === undefined && data.showSportsProgress === undefined && data.sportsSkills === undefined)
+    || (action === "settings" && data.showSportsProgress === false && data.team === undefined && data.reminders === undefined && data.notificationMode === undefined && data.sportsSkills === undefined);
   if (!isCleanup) await requireProfileComplete(db, id);
   switch (action) {
     case "book": return createBooking(db, id, date, data, now);
@@ -819,6 +832,13 @@ export async function handleApi(request, env, ctx) {
     await dispatchGameNotices(env, now, ctx);
     if (path === "/api/action" && ["cancel", "finish", "reschedule", "watchVenue"].includes(body.action)) await runVenueWatches(env, now, ctx);
     await dispatchBookingEvents(env, now, ctx);
+    if (path === "/api/action") {
+      if (body.action === "book" && env.TELEGRAM_WEBHOOK_SECRET) {
+        const game = await statement(env.DB, "SELECT id FROM bookings WHERE host_id=? AND venue_id=? AND date=? AND start_minute=? AND end_minute=?",user.id,body.data.venueId,date,body.data.startMinute,body.data.endMinute).first();
+        if(game) await sendGameCard(env,user.id,user.id,game.id,{proactive:true});
+      }
+      await refreshGameCards(env,now);
+    }
     return reply({
       ...await state(env.DB, user.id, date, now),
       botAvailable: Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_WEBHOOK_SECRET),
@@ -860,8 +880,150 @@ async function sendNotification(env, userId, text, options = {}, importance = "i
   return sendBotMessage(env, userId, text, options);
 }
 
+// Tracked Telegram messages are refreshed from authoritative data, including after
+// changes made in the Mini App. A lease serializes edits to each individual card.
+async function gameCardPayload(env, card, now) {
+  const row = await statement(env.DB, `SELECT b.*, p.first_name, p.last_name, p.username,
+    c.participant_count, c.seats_left FROM bookings b JOIN users p ON p.id=b.host_id
+    JOIN booking_availability c ON c.booking_id=b.id WHERE b.id=?`, card.booking_id).first();
+  const refresh = {text:'Обновить',callback_data:`gc:r:${card.id}`};
+  if (!row) return {text:[card.summary,'Игра отменена. Площадка снова доступна для бронирования.'].filter(Boolean).join('\n'),summary:card.summary,reply_markup:{inline_keyboard:[]},next:0};
+  const privateChat = card.chat_id === card.viewer_id;
+  const isHost = row.host_id === card.viewer_id;
+  const joined = privateChat && await statement(env.DB, "SELECT 1 FROM join_requests WHERE booking_id=? AND user_id=? AND status='accepted'", row.id, card.viewer_id).first();
+  const friend = privateChat && row.audience === 'friends' && await statement(env.DB,
+    "SELECT 1 FROM friendships WHERE user_a=min(?,?) AND user_b=max(?,?) AND status='accepted'", row.host_id,card.viewer_id,row.host_id,card.viewer_id).first();
+  const publicGame = row.visibility === 'open' && row.audience === 'all';
+  const visible = publicGame || (privateChat && (isHost || joined || (row.visibility === 'open' && friend)));
+  if (!visible) return {text:'Данные игры доступны только её участникам и выбранной организатором аудитории. Открой приложение, чтобы проверить доступ.',reply_markup:{inline_keyboard:[[{text:'Открыть приложение',url:'https://t.me/LetovoSportBot?startapp'}], [refresh]]},next:0};
+  const members = await statement(env.DB, `SELECT p.first_name,p.last_name,p.username FROM join_requests j JOIN users p ON p.id=j.user_id
+    WHERE j.booking_id=? AND j.status='accepted' ORDER BY p.first_name,p.last_name,p.id LIMIT 12`,row.id).all();
+  const name = (p) => {const full=displayName(p);return p.username && full!==`@${p.username}` ? `${full} (@${p.username})` : full;};
+  const phase = row.ends_at <= now ? 'Игра завершена' : row.starts_at <= now ? 'Игра идёт' : 'Предстоящая игра';
+  const format = GAME_FORMATS.find(item=>item.id===row.game_format)?.name ?? 'Спокойно поиграть';
+  const skill = skillLevelName(row.skill_level,true);
+  const roster = [name(row), ...members.results.map(name)];
+  if (row.participant_count>roster.length) roster.push(`и ещё ${row.participant_count-roster.length}`);
+  const lines = [venueNames.get(row.venue_id)??'Спортивная площадка',
+    `${whenRussian.format(row.starts_at)}–${joinTimeRussian.format(row.ends_at)} · МСК`,
+    phase, `${format} · ${skill}`, `Организатор: ${name(row)}`,
+    `Состав: ${row.participant_count}/${row.max_participants} · свободно ${row.seats_left}`,
+    roster.join(', ')];
+  if(privateChat && (isHost || joined)) lines.splice(3,0,isHost?'Ты организатор':'Ты в составе');
+  if(row.visibility==='closed') lines.push('Закрытая игра');
+  else if(row.audience==='friends') lines.push('Только для друзей организатора');
+  const buttons = [[{text:'Открыть игру',url:`https://t.me/LetovoSportBot?startapp=game_${row.id}`}, refresh]];
+  if(privateChat && row.starts_at>now) {
+    if(isHost) buttons.push([{text:'Отменить игру',callback_data:`gc:c:${card.id}:${row.revision}`}]);
+    else if(joined) buttons.push([{text:'Выйти из состава',callback_data:`gc:l:${card.id}:${row.revision}`}]);
+    else if(row.seats_left>0) buttons.push([{text:'Подать заявку',callback_data:`gc:j:${card.id}:${row.revision}`}]);
+  }
+  return {text:lines.join('\n').slice(0,4000),summary:lines.slice(0,2).join('\n'),reply_markup:{inline_keyboard:buttons},next:row.starts_at>now?row.starts_at:row.ends_at>now?row.ends_at:0};
+}
+
+export async function refreshGameCards(env, now = Date.now(), cardId = null) {
+  if (!env.DB || !env.TELEGRAM_BOT_TOKEN) return;
+  const candidates = await statement(env.DB, `SELECT id FROM telegram_game_cards WHERE disabled=0 AND retry_at<=? AND lease_until<=?
+    AND (dirty_version>sent_version OR (next_refresh_at>0 AND next_refresh_at<=?))
+    ${cardId?'AND id=?':''} ORDER BY retry_at,id LIMIT 24`,now,now,now,...(cardId?[cardId]:[])).all();
+  for (const candidate of candidates.results) {
+    const lease = now + 60_000;
+    const card = await statement(env.DB, `UPDATE telegram_game_cards SET lease_until=? WHERE id=? AND disabled=0 AND lease_until<=?
+      AND retry_at<=? RETURNING *`,lease,candidate.id,now,now).first();
+    if(!card) continue;
+    try {
+      const content=await gameCardPayload(env,card,now);
+      const hash=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',encoder.encode(JSON.stringify({text:content.text,reply_markup:content.reply_markup})))),b=>b.toString(16).padStart(2,'0')).join('');
+      let response={ok:true}, messageId=card.message_id;
+      if(hash!==card.content_hash || !messageId) {
+        const payload={chat_id:card.chat_id,text:content.text,reply_markup:content.reply_markup,link_preview_options:{is_disabled:true}};
+        if(messageId) response=await callTelegramBotApi(env,'editMessageText',{...payload,message_id:messageId});
+        else {
+          response=await callTelegramBotApi(env,'sendMessage',{...payload,...(card.thread_id?{message_thread_id:card.thread_id}:{})});
+          messageId=response.result?.message_id;
+        }
+      }
+      const unchanged=response.error_code===400 && /message is not modified/i.test(response.description??'');
+      if((response.ok||unchanged) && Number.isSafeInteger(messageId)) {
+        await statement(env.DB, `UPDATE telegram_game_cards SET message_id=?,content_hash=?,summary=?,sent_version=?,next_refresh_at=?,retry_at=0,lease_until=0
+          WHERE id=? AND lease_until=?`,messageId,hash,content.summary??'',card.dirty_version,content.next,card.id,lease).run();
+      } else if(response.error_code===429 || (card.message_id && response.error_code>=500)) {
+        const delay=Math.max(1,Number(response.parameters?.retry_after)||30)*1000;
+        await statement(env.DB,'UPDATE telegram_game_cards SET retry_at=?,lease_until=0 WHERE id=? AND lease_until=?',now+delay,card.id,lease).run();
+      } else {
+        // A deleted/uneditable message is not replaced automatically: no duplicate cards.
+        await statement(env.DB,'UPDATE telegram_game_cards SET disabled=1,lease_until=0 WHERE id=? AND lease_until=?',card.id,lease).run();
+      }
+    } catch {
+      // Retrying an edit is safe. A timed-out first send may already have arrived.
+      await statement(env.DB,'UPDATE telegram_game_cards SET retry_at=?,disabled=?,lease_until=0 WHERE id=? AND lease_until=?',now+30_000,card.message_id?0:1,card.id,lease).run();
+    }
+  }
+}
+
+export async function sendGameCard(env, userId, chatId, bookingId, extra = {}) {
+  if (!env.TELEGRAM_BOT_TOKEN) return {ok:false};
+  userId=String(userId); chatId=String(chatId); bookingId=requiredId(bookingId);
+  if(chatId!==userId && !/^-\d+$/.test(chatId)) throw new RequestError(403,'Карточку можно открыть в своём диалоге или группе.');
+  const viewer=await statement(env.DB,'SELECT notification_mode FROM users WHERE id=?',userId).first();
+  if(!viewer) throw new RequestError(403,'Сначала открой приложение.');
+  if(extra.proactive && viewer.notification_mode==='none') return {ok:true,skipped:true};
+  const threadId=Number.isSafeInteger(extra.message_thread_id)&&extra.message_thread_id>0?extra.message_thread_id:0;
+  await statement(env.DB, `INSERT INTO telegram_game_cards(id,booking_id,viewer_id,chat_id,thread_id) VALUES(?,?,?,?,?)
+    ON CONFLICT(booking_id,chat_id,thread_id) DO UPDATE SET dirty_version=dirty_version+1,retry_at=0,
+      message_id=CASE WHEN disabled=1 THEN NULL ELSE message_id END,disabled=0`,crypto.randomUUID(),bookingId,userId,chatId,threadId).run();
+  const card=await statement(env.DB,'SELECT id FROM telegram_game_cards WHERE booking_id=? AND chat_id=? AND thread_id=?',bookingId,chatId,threadId).first();
+  await refreshGameCards(env,Date.now(),card.id);
+  const delivered=await statement(env.DB,'SELECT message_id,disabled FROM telegram_game_cards WHERE id=?',card.id).first();
+  return {ok:Boolean(delivered?.message_id && !delivered.disabled),id:card.id};
+}
+
+export async function handleGameCardCallback(callback, env) {
+  const match=/^gc:(r|j|c|l|xc|xl):([0-9a-f-]{36})(?::(\d{1,5}))?$/.exec(callback?.data??'');
+  const actor=callback?.from?.id;
+  if(!match || !Number.isSafeInteger(actor) || actor<=0 || !callback.message) return false;
+  const [,action,id,revisionText]=match;
+  const card=await statement(env.DB,'SELECT * FROM telegram_game_cards WHERE id=?',id).first();
+  let text='Карточка недоступна. Запроси свои игры заново.',ok=false;
+  try {
+    if(!card || String(callback.message.chat?.id)!==card.chat_id) throw new RequestError(403,text);
+    // Confirmation messages have their own id; all other actions belong to the tracked message.
+    if(!['xc','xl'].includes(action) && callback.message.message_id!==card.message_id) throw new RequestError(403,text);
+    if(action==='r') {
+      if(card.chat_id===card.viewer_id && String(actor)!==card.viewer_id) throw new RequestError(403,text);
+      await statement(env.DB,'UPDATE telegram_game_cards SET dirty_version=dirty_version+1,retry_at=0 WHERE id=?',id).run();
+      await refreshGameCards(env,Date.now(),id); text='Карточка обновлена.';ok=true;
+    } else {
+      if(card.chat_id!==card.viewer_id || String(actor)!==card.viewer_id) throw new RequestError(403,'Управлять участием можно в своём диалоге с ботом.');
+      const revision=Number(revisionText);
+      const row=await statement(env.DB,'SELECT host_id,revision,starts_at FROM bookings WHERE id=?',card.booking_id).first();
+      if(!row || revisionText===undefined || row.revision!==revision || row.starts_at<=Date.now()) throw new RequestError(409,'Игра изменилась или началась. Обнови карточку.');
+      if(['c','xc'].includes(action) && row.host_id!==String(actor)) throw new RequestError(403,'Отменить игру может только организатор.');
+      if(['l','xl'].includes(action) && row.host_id===String(actor)) throw new RequestError(403,'Организатор может отменить свою игру.');
+      if(action==='c'||action==='l') {
+        await sendBotMessage(env,actor,action==='c'?'Отменить эту игру? Участники получат уведомление.':'Выйти из состава этой игры? Твоё место освободится.',{reply_markup:{inline_keyboard:[[{text:action==='c'?'Да, отменить игру':'Да, выйти из состава',callback_data:`gc:x${action}:${card.id}:${revision}`}]]}});
+        text='Подтверди действие под новым сообщением.';ok=true;
+      } else if(action==='j') {
+        await requireProfileComplete(env.DB,String(actor));
+        const notice=await requestJoin(env.DB,String(actor),{bookingId:card.booking_id},Date.now());
+        await dispatchJoinNotice(env,notice);
+        await refreshGameCards(env);
+        const participation=await statement(env.DB,'SELECT status FROM join_requests WHERE booking_id=? AND user_id=?',card.booking_id,String(actor)).first();
+        text=participation?.status==='accepted'?'Ты уже в составе игры.':notice?'Заявка отправлена организатору.':'Твоя заявка уже ожидает ответа.';ok=true;
+      } else {
+        const services=assistantServices(env);
+        const result=action==='xc'?await services.cancel(String(actor),{bookingId:card.booking_id,revision}):await services.leave(String(actor),{bookingId:card.booking_id,revision});
+        text=result.message;ok=true;
+        await callTelegramBotApi(env,'editMessageText',{chat_id:card.chat_id,message_id:callback.message.message_id,text,reply_markup:{inline_keyboard:[]}});
+      }
+    }
+  } catch(error) {text=error?.status?error.message:bookingConflictMessage(error)??'Не удалось выполнить действие. Обнови игру и попробуй снова.';}
+  await callTelegramBotApi(env,'answerCallbackQuery',{callback_query_id:callback.id,text:text.slice(0,190),show_alert:!ok});
+  return true;
+}
+
 async function sendJoinNotice(env, { id, status }) {
-  const row = await statement(env.DB, `SELECT j.user_id, p.first_name, p.last_name, p.username, b.host_id, b.venue_id, b.starts_at, b.ends_at
+  const row = await statement(env.DB, `SELECT j.user_id, j.booking_id, p.first_name, p.last_name, p.username, b.host_id, b.venue_id, b.starts_at, b.ends_at
     FROM join_requests j JOIN bookings b ON b.id = j.booking_id JOIN users p ON p.id = j.user_id
     WHERE j.id = ? AND j.status = ? AND b.visibility = 'open'`, id, status).first();
   if (!row) return;
@@ -877,6 +1039,8 @@ async function sendJoinNotice(env, { id, status }) {
     result = await sendNotification(env, row.host_id,
       `${displayName(row)} хочет присоединиться к твоей игре.\n${where}${canReviewHere ? "" : "\nОтветь на заявку в приложении."}`,
       canReviewHere ? { reply_markup: { inline_keyboard: buttons } } : {});
+  } else if (status === "accepted" && env.TELEGRAM_WEBHOOK_SECRET) {
+    result = await sendGameCard(env,row.user_id,row.user_id,row.booking_id,{proactive:true});
   } else {
     const decision = status === "accepted" ? "приняли" : "отклонили";
     result = await sendNotification(env, row.user_id, `Твою заявку на игру ${decision}.\n${where}`);
@@ -900,6 +1064,7 @@ export async function reviewJoinFromBot(env, userId, requestId, accept, ctx) {
     await reconcileWaitlist(env.DB, now);
     await dispatchWaitlistNotices(env, now, ctx);
     await dispatchJoinNotice(env, notice, ctx);
+    await refreshGameCards(env,now);
     const decision = status === "accepted" ? "принята" : "отклонена";
     return { ok: true, text: `Заявка ${notice ? "" : "уже "}${decision}.` };
   } catch (error) {
@@ -924,6 +1089,7 @@ export async function reviewWaitlistFromBot(env, userId, offerId, accept, ctx) {
     }
     await reconcileWaitlist(env.DB, now);
     await dispatchWaitlistNotices(env, now, ctx);
+    await refreshGameCards(env,now);
     return { ok: true, text: accept ? "Ты в игре!" : "Место передано дальше." };
   } catch (error) {
     if (error instanceof RequestError) return { ok: false, text: error.message };
@@ -942,6 +1108,7 @@ export async function respondAttendanceFromBot(env, userId, bookingId, attending
     await reconcileWaitlist(env.DB, now);
     await dispatchWaitlistNotices(env, now, ctx);
     await dispatchGameNotices(env, now, ctx);
+    await refreshGameCards(env,now);
     return { ok: true, text: attending ? "Участие подтверждено. До встречи на игре!" : "Организатор получил ответ. Твоё место свободно." };
   } catch (error) {
     if (error instanceof RequestError) return { ok: false, text: error.message };
@@ -1180,12 +1347,14 @@ export async function runWaitlist(env, now = Date.now()) {
   await dispatchWaitlistNotices(env, now);
   await dispatchGameNotices(env, now);
   await runVenueWatches(env, now);
+  await refreshGameCards(env, now);
 }
 
 export async function sendReminders(env, now = Date.now()) {
   const counts = { sent: 0, retried: 0, failed: 0 };
   const db = env.DB;
   if (!db || !env.TELEGRAM_BOT_TOKEN) return counts;
+  await refreshGameCards(env,now);
   await statement(db, `INSERT INTO game_notices (booking_id, user_id, actor_id, kind, revision)
     SELECT b.id, b.host_id, b.host_id, 'roster', b.revision FROM bookings b JOIN users u ON u.id = b.host_id
     WHERE b.visibility = 'open' AND b.starts_at > ? AND b.starts_at <= ? AND u.reminders = 1
@@ -1264,7 +1433,8 @@ export function assistantServices(env) {
     if (!user) return {profile:{profileComplete:false},mine:[],venues:VENUES.map(({id,name,sport})=>({id,name,sport})),currentDate:today()};
     const data = await state(env.DB,userId,date,Date.now());
     return {profile:{profileComplete:profileComplete(user),bookingPreferences:bookingPreferences(user.booking_preferences)},
-      mine:data.mine.filter(game=>timeAt(game.date,game.endMinute)>Date.now()).map(({id,venueId,date,startMinute,endMinute,visibility,relation,revision})=>({id,venueId,date,startMinute,endMinute,visibility,relation,revision})),
+      mine:data.mine.filter(game=>timeAt(game.date,game.endMinute)>Date.now()).sort((a,b)=>timeAt(a.date,a.startMinute)-timeAt(b.date,b.startMinute)).slice(0,30).map(({id,venueId,date,startMinute,endMinute,visibility,relation,revision,originalEndMinute})=>({id,venueId,date,startMinute,endMinute,visibility,relation,revision,originalEndMinute})),
+      recent:data.mine.filter(game=>game.relation==='mine'&&timeAt(game.date,game.endMinute)<=Date.now()).sort((a,b)=>timeAt(b.date,b.endMinute)-timeAt(a.date,a.endMinute)).slice(0,10).map(({id,venueId,date,startMinute,endMinute,visibility,relation,revision,originalEndMinute})=>({id,venueId,date,startMinute,endMinute,visibility,relation,revision,originalEndMinute})),
       venues:VENUES.map(({id,name,sport})=>({id,name,sport})),currentDate:today()};
   }
   async function search(userId, criteria = {}) {
@@ -1280,6 +1450,8 @@ export function assistantServices(env) {
     const maxParticipants=criteria.maxParticipants??preferences.maxParticipants;
     const minParticipants=criteria.minParticipants??Math.min(preferences.minParticipants,maxParticipants);
     const visibility=criteria.visibility??preferences.visibility, audience=criteria.audience??preferences.audience;
+    const gameFormat=criteria.gameFormat??preferences.gameFormat, skillLevel=criteria.skillLevel??preferences.skillLevel;
+    if(!GAME_FORMATS.some(item=>item.id===gameFormat)||!SKILL_LEVELS.some(item=>item.id===skillLevel))throw new RequestError(400,'Выбери формат и уровень игры.');
     if(!Number.isInteger(maxParticipants)||maxParticipants<1||maxParticipants>100||!Number.isInteger(minParticipants)||minParticipants<1||minParticipants>maxParticipants
       ||!['all','friends'].includes(audience)||!['open','closed'].includes(visibility))throw new RequestError(400,'Уточни число участников и доступ к игре.');
     const duration=criteria.duration??(Number.isInteger(criteria.endMinute)&&Number.isInteger(criteria.startMinute)?criteria.endMinute-criteria.startMinute:preferences.duration);
@@ -1298,7 +1470,7 @@ export function assistantServices(env) {
         let left=start,right=end;
         for(let pass=0;pass<neighbors.length;pass++)for(const game of neighbors){if(game.startMinute<=right+15&&game.endMinute>=left-15){left=Math.min(left,game.startMinute);right=Math.max(right,game.endMinute);}}
         if(right-left>bookingDurationLimit(place.id))continue;
-        options.push({venueId:place.id,venueName:place.name,date:day,startMinute:start,endMinute:end,maxParticipants,minParticipants,visibility,audience});
+        options.push({venueId:place.id,venueName:place.name,date:day,startMinute:start,endMinute:end,maxParticipants,minParticipants,visibility,audience,gameFormat,skillLevel});
       }
       return options;
     });
@@ -1306,14 +1478,14 @@ export function assistantServices(env) {
   }
   async function book(userId, option) {
     await requireProfileComplete(env.DB,userId);
-    const {venueId,date,startMinute,endMinute,maxParticipants,minParticipants,visibility,audience}=option;
+    const {venueId,date,startMinute,endMinute,maxParticipants,minParticipants,visibility,audience,gameFormat,skillLevel}=option;
     const now=Date.now();
     if(!isDateKey(date)||date<today(now)||date>moveDate(today(now),14))throw new RequestError(400,'Выбери день в ближайшие две недели.');
-    await createBooking(env.DB,userId,date,{venueId,startMinute,endMinute,maxParticipants,minParticipants,visibility,audience},now);
+    await createBooking(env.DB,userId,date,{venueId,startMinute,endMinute,maxParticipants,minParticipants,visibility,audience,gameFormat,skillLevel},now);
     const row=await statement(env.DB,`SELECT id FROM bookings WHERE host_id=? AND venue_id=? AND date=? AND start_minute=? AND end_minute=?
-      AND max_participants=? AND min_participants=? AND visibility=? AND audience=? AND source_booking_id IS NULL`,userId,venueId,date,startMinute,endMinute,maxParticipants,minParticipants,visibility,audience).first();
+      AND max_participants=? AND visibility=? AND source_booking_id IS NULL`,userId,venueId,date,startMinute,endMinute,maxParticipants,visibility).first();
     if(!row)throw new RequestError(409,'Обнови свободное время перед записью.');
-    return {id:row.id,venueId,date,startMinute,endMinute,maxParticipants,minParticipants,visibility,audience};
+    return {id:row.id,venueId,date,startMinute,endMinute,maxParticipants,minParticipants,visibility,audience,gameFormat,skillLevel};
   }
   async function invite(userId,{bookingId,username}) {
     await requireProfileComplete(env.DB,userId);
@@ -1337,7 +1509,63 @@ export function assistantServices(env) {
     await dispatchWaitlistNotices(env, now);
     await dispatchBookingEvents(env, now);
     await runVenueWatches(env, now);
+    await refreshGameCards(env, now);
     return { canceled, message: canceled ? 'Бронь отменена. Площадка снова свободна.' : 'Бронь уже отменена.' };
   }
-  return {snapshot,search,book,cancel,invite,send:(chatId,text,options)=>sendBotMessage(env,chatId,text,options),telegram:(method,payload)=>callTelegramBotApi(env,method,payload)};
+  async function owned(userId, bookingId, revision, futureOnly = false) {
+    const row = await statement(env.DB, 'SELECT * FROM bookings WHERE id = ?', requiredId(bookingId)).first();
+    if (!row || row.host_id !== userId) throw new RequestError(403, 'Изменить или повторить можно только свою игру.');
+    if (!Number.isInteger(revision) || row.revision !== revision) throw new RequestError(409, 'Игра изменилась. Запроси действие заново.');
+    if (futureOnly && row.starts_at <= Date.now()) throw new RequestError(409, 'Эта игра уже началась.');
+    return row;
+  }
+  async function afterChange(now) {
+    await reconcileWaitlist(env.DB, now);
+    await dispatchWaitlistNotices(env, now);
+    await dispatchGameNotices(env, now);
+    await dispatchBookingEvents(env, now);
+    await runVenueWatches(env, now);
+    await refreshGameCards(env, now);
+  }
+  async function reschedule(userId, option) {
+    await requireProfileComplete(env.DB, userId);
+    const source = await owned(userId, option.bookingId, option.revision, true);
+    const now = Date.now();
+    await rescheduleBooking(env.DB, userId, option, now);
+    await afterChange(now);
+    return {id:source.id, venueId:source.venue_id, date:option.date, startMinute:option.startMinute, endMinute:option.endMinute, message:'Игра перенесена. Участники получат новое время.'};
+  }
+  async function repeat(userId, option) {
+    await requireProfileComplete(env.DB, userId);
+    const source = await owned(userId, option.bookingId, option.revision);
+    const now = Date.now(), date = option.date;
+    if (!isDateKey(date) || date < today(now) || date > moveDate(today(now), 14)) throw new RequestError(400, 'Выбери день в ближайшие две недели.');
+    const data = {venueId:source.venue_id, startMinute:option.startMinute, endMinute:option.endMinute,
+      maxParticipants:source.max_participants, minParticipants:source.min_participants, visibility:source.visibility,
+      audience:source.audience, gameFormat:source.game_format, skillLevel:source.skill_level, sourceBookingId:source.id};
+    await createBooking(env.DB, userId, date, data, now);
+    const row = await statement(env.DB, 'SELECT id FROM bookings WHERE source_booking_id=? AND host_id=? AND date=? AND start_minute=? AND end_minute=?', source.id, userId, date, data.startMinute, data.endMinute).first();
+    if (!row) throw new RequestError(409, 'Не удалось повторить игру. Проверь свободное время.');
+    await afterChange(now);
+    return {id:row.id, venueId:source.venue_id, date, startMinute:data.startMinute, endMinute:data.endMinute, message:'Новая игра создана. Приглашения прошлому составу отправляются с учётом настроек рассылки.'};
+  }
+  async function leave(userId, {bookingId, revision}) {
+    const row = await statement(env.DB, 'SELECT host_id, revision, starts_at FROM bookings WHERE id=?', requiredId(bookingId)).first();
+    if (!row || row.host_id === userId) throw new RequestError(403, 'Из своей игры нельзя выйти. Её можно отменить.');
+    if (!Number.isInteger(revision) || row.revision !== revision) throw new RequestError(409, 'Игра изменилась. Запроси выход заново.');
+    const joined = await statement(env.DB, "SELECT id FROM join_requests WHERE booking_id=? AND user_id=? AND status='accepted'", bookingId, userId).first();
+    if (!joined) throw new RequestError(409, 'Ты уже не в составе этой игры.');
+    const now = Date.now();
+    await leaveGame(env.DB, userId, {bookingId}, now);
+    await afterChange(now);
+    return {id:bookingId, message:'Ты вышел из состава. Место освободилось.'};
+  }
+  const guard = (fn) => async (...args) => { try { return await fn(...args); } catch (error) {
+    const conflict = bookingConflictMessage(error);
+    if (conflict) throw new RequestError(409, conflict);
+    throw error;
+  }};
+  return {snapshot,search,book:guard(book),cancel:guard(cancel),invite,reschedule:guard(reschedule),repeat:guard(repeat),leave:guard(leave),
+    card:(userId,chatId,bookingId,extra)=>sendGameCard(env,userId,chatId,bookingId,extra),
+    send:(chatId,text,options)=>sendBotMessage(env,chatId,text,options),telegram:(method,payload)=>callTelegramBotApi(env,method,payload)};
 }

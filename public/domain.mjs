@@ -22,6 +22,39 @@ export function bookingDurationLimit(venueId) {
 }
 export const MAX_VENUE_WATCHES = 5;
 
+export const GAME_FORMATS = [
+  { id: 'casual', name: 'Спокойно поиграть' },
+  { id: 'competitive', name: 'Соревновательная игра' },
+];
+
+export const SKILL_LEVELS = [
+  { id: 'any', name: 'Любой уровень' },
+  { id: 'beginner', name: 'Новичок' },
+  { id: 'intermediate', name: 'Уверенно играю' },
+  { id: 'advanced', name: 'Опытный' },
+];
+
+const gameFormatIds = new Set(GAME_FORMATS.map(({ id }) => id));
+const skillLevelIds = new Set(SKILL_LEVELS.map(({ id }) => id));
+const sportNames = new Set(VENUES.map(({ sport }) => sport));
+
+export function sportsSkills(value) {
+  let source = value;
+  try { if (typeof value === 'string') source = JSON.parse(value); } catch { source = null; }
+  if (!source || typeof source !== 'object' || Array.isArray(source)) return {};
+  return Object.fromEntries(Object.entries(source)
+    .filter(([sport, skill]) => sportNames.has(sport) && skillLevelIds.has(skill) && skill !== 'any'));
+}
+
+export function skillLevelName(id, gameContext = false) {
+  if (gameContext) return ({ any: 'Любой уровень', beginner: 'Новичкам можно', intermediate: 'Уверенный уровень', advanced: 'Опытные игроки' })[id] ?? 'Любой уровень';
+  return SKILL_LEVELS.find((level) => level.id === id)?.name ?? SKILL_LEVELS[0].name;
+}
+
+export function gameFormatName(id) {
+  return GAME_FORMATS.find((format) => format.id === id)?.name ?? GAME_FORMATS[0].name;
+}
+
 export function bookingPreferences(value) {
   let preferences = value;
   try { if (typeof value === 'string') preferences = JSON.parse(value); } catch { preferences = null; }
@@ -33,6 +66,8 @@ export function bookingPreferences(value) {
     minParticipants: valid(preferences?.minParticipants, 1, maxParticipants) ? preferences.minParticipants : Math.min(2, maxParticipants),
     audience: preferences?.audience === 'friends' ? 'friends' : 'all',
     visibility: preferences?.visibility === 'closed' ? 'closed' : 'open',
+    gameFormat: gameFormatIds.has(preferences?.gameFormat) ? preferences.gameFormat : 'casual',
+    skillLevel: skillLevelIds.has(preferences?.skillLevel) ? preferences.skillLevel : 'any',
   };
 }
 

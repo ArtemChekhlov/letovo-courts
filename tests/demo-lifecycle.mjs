@@ -45,6 +45,6 @@ assert.equal(state.watches[0].status,'notified');assert.deepEqual(state.watches[
 assert.equal(JSON.parse(storage.get(key)).bookings.length,1);assert.equal(demoWatch(state.watches[0].id).watch.status,'notified');
 demoRequest({action:'removeWatch',data:{watchId:state.watches[0].id}});assert.equal(demoRequest().watches.length,0);
 state=demoRequest({date:tomorrow,action:'book',data:{venueId:'tennis-2',startMinute:800,endMinute:845,maxParticipants:6,minParticipants:2,visibility:'open',audience:'friends'}});
-assert.deepEqual(state.profile.bookingPreferences,{duration:45,maxParticipants:6,minParticipants:2,audience:'friends',visibility:'open'});
+assert.deepEqual(state.profile.bookingPreferences,{duration:45,maxParticipants:6,minParticipants:2,audience:'friends',visibility:'open',gameFormat:'casual',skillLevel:'any'});
 Date.now=realNow;
 console.log('Demo lifecycle passed: legacy data, audience restrictions, confirmations, finish/extend, limits and inactive school beta');
