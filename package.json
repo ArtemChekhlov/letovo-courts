@@ -5,7 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "node scripts/preview.mjs",
-    "test": "node tests/domain.mjs && node tests/api.mjs",
+    "test": "node tests/domain.mjs && node tests/api.mjs && node tests/search-policy.mjs && node tests/lifecycle.mjs && node tests/demo-lifecycle.mjs",
     "build": "node scripts/build.mjs"
   },
   "engines": { "node": ">=22" }

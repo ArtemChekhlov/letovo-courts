@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import {findGameOptions} from '../public/search.mjs';
+const date='2026-11-22';
+const now=Date.parse('2026-11-21T12:00:00+03:00');
+const criteria={date,sport:'Теннис',startMinute:600,endMinute:840,duration:120};
+assert.equal(findGameOptions(criteria,{bookings:[],mine:[]},now).free.length,0);
+assert.ok(findGameOptions({...criteria,sport:'Футбол'},{bookings:[],mine:[]},now).free.length);
+const own={id:'owned',date,venueId:'tennis-1',startMinute:600,endMinute:660,relation:'mine'};
+const options=findGameOptions({...criteria,duration:60},{bookings:[own],mine:[own]},now);
+const next=options.free.find(option=>option.venueId==='tennis-1');
+assert.equal(next.startMinute,676,'Search skips starts that would bypass the adjacent-booking duration limit');
+assert.ok(options.free.some(option=>option.venueId==='tennis-2'&&option.startMinute===660));
+assert.equal(findGameOptions({...criteria,duration:30},{bookings:[own],mine:[own]},now).free.find(option=>option.venueId==='tennis-1').startMinute,660,'Exactly 90 contiguous minutes remain allowed');
+console.log('Search policy checks passed');

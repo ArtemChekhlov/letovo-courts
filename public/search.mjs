@@ -1,4 +1,4 @@
-import { CLOSE_MINUTE, MINUTE_MS, OPEN_MINUTE, VENUES, isDateKey, moveDate, timeAt, today } from './domain.mjs';
+import { CLOSE_MINUTE, MINUTE_MS, OPEN_MINUTE, VENUES, bookingDurationLimit, isDateKey, moveDate, timeAt, today } from './domain.mjs';
 
 const venueSports = new Map(VENUES.map((venue) => [venue.id, venue.sport.split(' · ')]));
 const sports = [...new Set([...venueSports.values()].flat())];
@@ -29,20 +29,38 @@ export function findGameOptions(criteria, state, now = Date.now()) {
   const mine = state.mine.filter((booking) => booking.date === date);
   const free = [];
 
+  function addFree(venue, start, gapEnd) {
+    const limit = bookingDurationLimit(venue.id);
+    if (duration > limit) return;
+    const neighbors = mine.filter((booking) => booking.relation === 'mine' && booking.venueId === venue.id);
+    for (let candidate = start; candidate + duration <= gapEnd; candidate += 1) {
+      let left = candidate;
+      let right = candidate + duration;
+      for (let pass = 0; pass < neighbors.length; pass += 1) {
+        for (const booking of neighbors) {
+          if (booking.startMinute <= right + 15 && booking.endMinute >= left - 15) {
+            left = Math.min(left, booking.startMinute);
+            right = Math.max(right, booking.endMinute);
+          }
+        }
+      }
+      if (right - left <= limit) {
+        free.push({ venueId: venue.id, startMinute: candidate, endMinute: candidate + duration, freeEnd: gapEnd });
+        return;
+      }
+    }
+  }
+
   for (const venue of venues) {
     const blocks = [...mine, ...bookings.filter((booking) => booking.venueId === venue.id)].sort(byStart);
     let cursor = earliest;
     for (const block of blocks) {
       const gapEnd = Math.min(block.startMinute, latest);
-      if (gapEnd - cursor >= duration) {
-        free.push({ venueId: venue.id, startMinute: cursor, endMinute: cursor + duration, freeEnd: gapEnd });
-      }
+      if (gapEnd - cursor >= duration) addFree(venue, cursor, gapEnd);
       cursor = Math.max(cursor, block.endMinute);
       if (cursor >= latest) break;
     }
-    if (latest - cursor >= duration) {
-      free.push({ venueId: venue.id, startMinute: cursor, endMinute: cursor + duration, freeEnd: latest });
-    }
+    if (latest - cursor >= duration) addFree(venue, cursor, latest);
   }
 
   const open = bookings.filter((booking) => venueIds.has(booking.venueId)
@@ -90,7 +108,7 @@ export function mountGameSearch(container, { getSnapshot, chooseDate, openBookin
         <label>День<input type="date" name="day" required></label>
         <label>Не раньше · МСК<input type="time" name="start" min="${minuteText(OPEN_MINUTE)}" max="${minuteText(CLOSE_MINUTE)}" value="${minuteText(OPEN_MINUTE)}" required></label>
         <label>Не позже · МСК<input type="time" name="end" min="${minuteText(OPEN_MINUTE)}" max="${minuteText(CLOSE_MINUTE)}" value="${minuteText(CLOSE_MINUTE)}" required></label>
-        <label>Своя игра, минут<input type="number" name="duration" inputmode="numeric" min="1" max="720" value="60" required></label>
+        <label>Своя игра, минут<input type="number" name="duration" inputmode="numeric" min="1" max="120" value="60" required></label>
         <button type="submit" class="action">Найти</button>
       </form>
       <p class="game-search__status" role="status"></p>

@@ -1,4 +1,4 @@
-import { callTelegramBotApi, handleApi, reviewJoinFromBot, reviewWaitlistFromBot, runWaitlist, sendBotMessage, sendReminders } from './api.mjs';
+import { callTelegramBotApi, handleApi, respondAttendanceFromBot, reviewJoinFromBot, reviewWaitlistFromBot, runWaitlist, sendBotMessage, sendReminders } from './api.mjs';
 
 const types = {
   '.html': 'text/html; charset=utf-8',
@@ -17,14 +17,15 @@ function sameSecret(actual, expected) {
 }
 
 async function telegramBookingCallback(callback, env, ctx) {
-  const action = typeof callback.data === 'string' && /^(join|wait):([ad]):([0-9a-f-]{36})$/.exec(callback.data);
+  const action = typeof callback.data === 'string' && /^(join|wait|rsvp):([adyn]):([0-9a-f-]{36})$/.exec(callback.data);
   const sender = callback.from?.id;
   if (!action || typeof callback.id !== 'string' || !Number.isSafeInteger(sender) || sender <= 0) {
     return new Response(null, { status: 204 });
   }
   const [, kind, decision, requestId] = action;
-  const review = kind === 'wait' ? reviewWaitlistFromBot : reviewJoinFromBot;
-  const result = await review(env, String(sender), requestId, decision === 'a', ctx);
+  if (kind === 'rsvp' ? !['y', 'n'].includes(decision) : !['a', 'd'].includes(decision)) return new Response(null, { status: 204 });
+  const review = kind === 'rsvp' ? respondAttendanceFromBot : kind === 'wait' ? reviewWaitlistFromBot : reviewJoinFromBot;
+  const result = await review(env, String(sender), requestId, decision === 'a' || decision === 'y', ctx);
   const responses = [callTelegramBotApi(env, 'answerCallbackQuery', {
     callback_query_id: callback.id,
     text: result.text,

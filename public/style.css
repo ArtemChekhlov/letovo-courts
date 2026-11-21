@@ -273,7 +273,7 @@ button.slot:not(:disabled):hover{border-color:#799e81}
 dialog{--focus:#2f6342;color-scheme:light;padding:0;border:1px solid #c4d6c4;background:var(--paper);border-radius:22px;max-width:calc(100% - 24px - var(--safe-left) - var(--safe-right));width:430px;max-height:calc(100% - 24px - var(--safe-top) - var(--safe-bottom));color:var(--ink);box-shadow:0 12px 90px #101a10aa;overscroll-behavior:contain}
 dialog::backdrop{background:#0c180fc2}
 .dialog-content{padding:20px;display:grid;gap:12px}
-.dialog-head{display:flex;gap:9px;align-items:center;justify-content:space-between}
+.dialog-head{display:flex;gap:9px;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:2;background:var(--paper);padding-block:6px}
 .dialog-head h2{font:800 23px/1.13 var(--head);letter-spacing:-.025em}
 .dialog-head .circle{width:44px;height:44px;flex:none}
 .dialog-p{color:#586c5b}
@@ -284,6 +284,11 @@ dialog::backdrop{background:#0c180fc2}
 .dialog-content .action{min-height:44px}
 .dialog-actions{display:flex;gap:6px;flex-wrap:wrap}
 .dialog-content .danger{color:#8a3020;border-color:#d8b1a7;background:#f5e8e2}
+.dialog-content .secondary{color:#36543c;background:#e5ecdc;border-color:#aabd9f}
+.dialog-content .secondary:hover{background:#d6e4c9}
+.dialog-content .action,.dialog-content .secondary,.dialog-content .danger,.game-visit button{font-size:14px}
+.visibility{font-size:14px}
+.visibility small{font-size:13px}
 .toast{position:fixed;z-index:9;bottom:calc(75px + var(--safe-bottom));left:50%;transform:translateX(-50%);padding:10px 14px;border:1px solid #b4d0ac;border-radius:13px;max-width:calc(100vw - 26px - var(--safe-left) - var(--safe-right));width:max-content;background:#e7f5df;color:#254630;box-shadow:0 7px 30px #1522177a;font-size:12px;font-weight:850}
 .range-book-cta{display:flex;align-items:center;justify-content:center;width:100%;min-height:46px;flex:none;margin-top:10px;border:1px solid #3c633d;border-radius:10px;background:var(--lime);color:var(--ink);font-size:14px;font-weight:850;gap:7px}
 .range-book-cta:not(:disabled):hover{background:var(--lime-bright)}
@@ -379,6 +384,48 @@ dialog::backdrop{background:#0c180fc2}
 .played-label{font-size:11px;font-weight:850;color:#cdf58d}
 .booking-row + .booking-row{border-top:1px solid #ffffff14;padding-top:9px}
 .booking-limit-count{font-size:13px;white-space:nowrap;color:#c5dcad;font-weight:750}
+.booking-rules{font-size:14px;line-height:1.5;color:#4b6451;background:#e4ebd9;padding:11px 12px;border-radius:10px}
+.audience-options{border:0;padding:0;display:flex;gap:8px;flex-wrap:wrap;margin:0 0 8px;min-width:0}
+.audience-options legend{font-size:14px;font-weight:800;color:#364f3c;margin-bottom:8px}
+.audience-options label{display:flex;align-items:center;gap:8px;flex:1;min-width:115px;border:1px solid #9db29c;border-radius:10px;background:#fff;padding:11px;color:#34503a;font-size:14px;font-weight:750;cursor:pointer}
+.audience-options label:has(input:checked){background:#dcebc8;border-color:#507d3f}
+.audience-options input{width:18px;height:18px;accent-color:#3b6335;flex:none}
+#open-game-options{display:grid;gap:10px}
+#open-game-options[hidden]{display:none}
+.game-visit{padding-bottom:12px;border-bottom:1px solid #ffffff15}
+.game-visit:last-child{border-bottom:0;padding-bottom:0}
+.game-confirmation{padding:12px;border:1px solid #9ab87c55;background:#bed68e0c;border-radius:12px;margin-top:4px}
+.game-confirmation strong{font-size:14px;line-height:1.35;color:#e2edce}
+.game-confirmation p{font-size:13px;line-height:1.5;color:#b9cbb1;margin:5px 0 10px}
+.game-confirmation.is-ready{border-color:#8ec99780}
+.game-confirmation .dialog-actions{align-items:center}
+.confirmed-label{font-size:14px;font-weight:800;color:#b9e1a4}
+.dialog-content .game-confirmation{background:#e4ebd9;border-color:#bfd0b2}
+.dialog-content .game-confirmation strong{color:#345135}
+.dialog-content .game-confirmation p{color:#52694f}
+.dialog-content .confirmed-label{color:#3a6c36}
+.dialog-content .game-confirmation .secondary{background:#fff;color:#345135;border-color:#a8b99e}
+.game-audience{justify-self:start;font-size:14px;font-weight:800;color:#45613d;background:#dce9ce;border-radius:7px;padding:6px 9px}
+.invitation-preview{padding:20px;border-radius:16px;background:#233d2b;color:#f4f7e9;display:grid;gap:9px}
+.invitation-preview h3{font-size:22px;line-height:1.2}
+.invitation-preview p{font-size:14px;line-height:1.45;color:#d4e3c7}
+.invite-link-label{display:grid;gap:7px;font-size:14px;font-weight:750;color:#426047}
+.invite-link-label input{width:100%;min-width:0;min-height:44px;padding:9px;border:1px solid #9db29d;background:#fff;color:#34513a;border-radius:9px;font-size:14px}
+.beta-label{font-size:12px;font-weight:800;color:#dfcf9b;border:1px solid #b9aa7155;border-radius:6px;padding:4px 6px;white-space:nowrap}
+.school-beta-panel .row{flex-wrap:wrap;gap:8px}
+.school-beta-panel>.secondary{margin-top:12px}
+.school-beta-dialog{width:min(620px,calc(100% - 24px))}
+.school-beta-dialog .booking-time-form>label{display:grid;gap:7px;font-size:14px;font-weight:750;color:#3d5840}
+.school-beta-dialog input,.school-beta-dialog select{width:100%;min-width:0;min-height:44px;border:1px solid #9db29d;border-radius:9px;background:#fff;color:#34513a;padding:9px;font:inherit;font-size:16px}
+.school-beta-dialog select{appearance:none;padding-right:30px;background-image:linear-gradient(45deg,transparent 50%,#436447 50%),linear-gradient(135deg,#436447 50%,transparent 50%);background-position:calc(100% - 17px) 19px,calc(100% - 12px) 19px;background-size:5px 5px;background-repeat:no-repeat}
+.beta-notice{border:1px solid #c6b875;border-radius:12px;background:#f0ebcf;color:#5d552d;padding:13px}
+.beta-notice strong{font-size:15px}
+.beta-notice p{font-size:14px;line-height:1.5;margin-top:5px}
+.school-drafts{display:grid;gap:12px;border-top:1px solid #bfd0b2;padding-top:15px}
+.school-drafts article{display:grid;gap:8px;border:1px solid #c4d0b9;background:#e6eddb;border-radius:10px;padding:12px;color:#39563d}
+.school-drafts p{font-size:14px;line-height:1.4}
+.school-drafts article>span{font-size:12px;font-weight:800;color:#73724c}
+.school-drafts .secondary{justify-self:start;color:#3e5a40;background:#fff;border-color:#a8b99e}
 .dialog-error{font-size:12px;color:#8a351d;font-weight:750}
 .dialog-content .person-body small{font-size:11px;color:#5e7566}
 @media(min-width:761px){

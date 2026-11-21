@@ -16,6 +16,10 @@ export const OPEN_MINUTE = 9 * 60;
 export const CLOSE_MINUTE = 21 * 60;
 export const MINUTE_MS = 60_000;
 export const MAX_ACTIVE_BOOKINGS = 3;
+export const BOOKING_EXTENSION_MINUTES = 30;
+export function bookingDurationLimit(venueId) {
+  return venueId === 'stadium' ? 120 : 90;
+}
 
 export const TEAMS = [
   { id: 'bears', name: 'Медведи', color: '#84cba4' },

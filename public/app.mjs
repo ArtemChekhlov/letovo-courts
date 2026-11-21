@@ -1,8 +1,9 @@
 import { drawCampus, pins } from './campus.mjs';
-import { demoPlayerProfile, demoRequest } from './demo.mjs';
-import { ACHIEVEMENTS, CLOSE_MINUTE, MAX_ACTIVE_BOOKINGS, MINUTE_MS, OPEN_MINUTE, TEAMS, TIME_ZONE, VENUES, isDateKey, moveDate, timeAt, today } from './domain.mjs';
+import { demoBooking, demoPlayerProfile, demoRequest } from './demo.mjs';
+import { ACHIEVEMENTS, BOOKING_EXTENSION_MINUTES, CLOSE_MINUTE, MAX_ACTIVE_BOOKINGS, MINUTE_MS, OPEN_MINUTE, TEAMS, TIME_ZONE, VENUES, bookingDurationLimit, isDateKey, moveDate, timeAt, today } from './domain.mjs';
 import { mountGameSearch } from './search.mjs';
 import { drawProgressWheel } from './progress-wheel.mjs';
+import { SCHOOL_BETA_REASONS, readSchoolDrafts, saveSchoolDraft, removeSchoolDraft } from './school-beta.mjs';
 
 const telegram = window.Telegram?.WebApp;
 const isDemo = !telegram?.initData && (!telegram?.platform || telegram.platform === 'unknown');
@@ -41,6 +42,9 @@ let gameRefreshTimer;
 let scheduleTarget;
 let promptedForProfile = false;
 let profileRequestNumber = 0;
+let gameRequestNumber = 0;
+let invitationLoading = false;
+let pendingInvitationId = invitationFromUrl();
 let botWriteAccess = Boolean(telegram?.initDataUnsafe?.user?.allows_write_to_pm);
 
 telegram?.ready?.();
@@ -113,6 +117,46 @@ function placesText(booking) {
   if (left === null) return '';
   if (left === 0) return 'Мест нет';
   return `${left} ${plural(left, ['свободное место', 'свободных места', 'свободных мест'])}`;
+}
+
+function invitationFromUrl() {
+  const params = new URLSearchParams(location.search);
+  const start = telegram?.initDataUnsafe?.start_param || params.get('tgWebAppStartParam') || '';
+  const id = /^game_([a-z0-9_-]{1,64})$/i.exec(start)?.[1] || params.get('game') || params.get('booking');
+  return /^[a-z0-9_-]{1,64}$/i.test(id ?? '') ? id : null;
+}
+
+function gameById(id) {
+  return [...state.mine, ...state.bookings, ...(state.friendGames ?? [])].find((game) => game.id === id);
+}
+
+function audienceText(booking) {
+  return booking.audience === 'friends' ? 'Для друзей организатора' : 'Для всех';
+}
+
+function liveHostActions(booking) {
+  const now = Date.now();
+  if (booking.relation !== 'mine' || startsAt(booking) > now || endsAt(booking) <= now) return '';
+  const finish = now - startsAt(booking) >= MINUTE_MS
+    ? `<button class="secondary" type="button" data-action="ask-finish" data-id="${esc(booking.id)}">Закончили раньше</button>` : '';
+  const extend = !booking.extendedAt && endsAt(booking) - now <= 15 * MINUTE_MS && booking.endMinute + BOOKING_EXTENSION_MINUTES <= CLOSE_MINUTE
+    ? `<button class="secondary" type="button" data-action="ask-extend" data-id="${esc(booking.id)}">Продлить на ${BOOKING_EXTENSION_MINUTES} мин</button>` : '';
+  return finish + extend;
+}
+
+function confirmationMarkup(booking) {
+  if (booking.visibility !== 'open' || startsAt(booking) <= Date.now()
+    || (booking.relation !== 'mine' && booking.myRequest !== 'accepted')) return '';
+  const minimum = booking.minParticipants ?? 1;
+  const confirmed = booking.confirmedCount ?? 0;
+  return `<div class="game-confirmation ${confirmed < minimum ? 'needs-players' : 'is-ready'}">
+    <strong>${confirmed < minimum ? `Ждём подтверждений: ${confirmed} из ${minimum}` : `Состав подтверждён · ${confirmed}`}</strong>
+    <p>В игре ${booking.participantCount ?? 1}. Нужно минимум ${minimum}, включая организатора. Молчание не отменяет игру.</p>
+    <div class="dialog-actions">${booking.myConfirmation === 'yes'
+      ? '<span class="confirmed-label">Ты подтвердил участие</span>'
+      : `<button type="button" class="secondary" data-action="confirm-attendance" data-id="${esc(booking.id)}">Буду</button>`}
+      ${booking.relation === 'mine' ? '' : `<button type="button" class="secondary" data-action="ask-decline-attendance" data-id="${esc(booking.id)}">Не смогу</button>`}</div>
+  </div>`;
 }
 
 function bookingDisplay(booking) {
@@ -297,13 +341,16 @@ function renderMine() {
     const actions = booking.played
       ? '<span class="played-label">Сыграно</span>'
       : ended ? `<button class="action" data-action="played" data-id="${esc(booking.id)}">Отметить игру</button>`
-        : started ? ''
+        : started ? liveHostActions(booking)
           : booking.relation === 'mine'
             ? `<button class="danger" data-action="ask-cancel" data-id="${esc(booking.id)}">Отменить бронь</button>`
             : `<button class="danger" data-action="ask-leave-game" data-id="${esc(booking.id)}">Выйти из игры</button>`;
     const repeat = booking.relation === 'mine' ? `<button class="secondary" data-action="repeat-booking" data-id="${esc(booking.id)}">Повторить игру</button>` : '';
     const current = started && !ended ? '<span class="booking-current">Идёт сейчас</span>' : '';
-    return `<div class="row booking-row"><span class="person"><span class="venue-emblem">${icon(venueIcons[place.id])}</span><span class="person-body"><b>${esc(place.name)}</b><small>${dateLine(booking)}</small><small>${esc(label)}</small>${current}</span></span><span class="row-actions">${repeat}${actions}</span></div>`;
+    const invite = !started && booking.visibility === 'open' ? `<button type="button" class="secondary" data-action="share-game" data-id="${esc(booking.id)}">Позвать друзей</button>` : '';
+    const details = !ended ? `<button type="button" class="secondary" data-action="open-game" data-id="${esc(booking.id)}">Подробнее</button>` : '';
+    const finished = booking.finishedAt ? `<small>Завершена раньше · планировали до ${minuteText(booking.originalEndMinute ?? booking.endMinute)}</small>` : '';
+    return `<div class="game-visit"><div class="row booking-row"><span class="person"><span class="venue-emblem">${icon(venueIcons[place.id])}</span><span class="person-body"><b>${esc(place.name)}</b><small>${dateLine(booking)}</small><small>${esc(label)}</small>${finished}${current}</span></span><span class="row-actions">${details}${invite}${repeat}${actions}</span></div>${confirmationMarkup(booking)}</div>`;
   }).join('');
   const waitlist = (state.waitlist ?? []).map((booking) => `<article class="waitlist-card${booking.myWaitlist.expiresAt > now ? ' has-offer' : ''}">
     <div><h3>${esc(venueFor(booking.venueId).name)}</h3><p class="hint">${dateLine(booking)}</p></div>
@@ -392,7 +439,7 @@ function renderSettings() {
   const remindersAvailable = isDemo || state.remindersAvailable;
   const remindersHint = isDemo
     ? 'Демо. Сообщения не отправляются.'
-    : remindersAvailable ? 'Бот напомнит за 30 минут до начала игры.' : 'Бот пока не отправляет напоминания.';
+    : remindersAvailable ? 'Бот напомнит за 30 минут, попросит подтвердить участие и сообщит организатору, если состав не собран.' : 'Бот пока не отправляет напоминания.';
   const botSettings = isDemo || !state.botAvailable ? '' : `<section class="panel">
     <div class="row"><div><h2>Заявки в Telegram</h2>
       <p class="hint">Бот пришлёт заявки на твои игры и ответы организаторов.</p></div>
@@ -413,6 +460,9 @@ function renderSettings() {
     <button class="toggle" type="button" role="switch" aria-label="Напоминания в Telegram" aria-describedby="reminders-hint" aria-checked="${remindersAvailable && Boolean(profile.reminders)}" data-action="reminders" ${remindersAvailable ? '' : 'disabled'}></button></div>
   </section><section class="panel"><div class="row"><div><h2>Недельная серия</h2><p class="hint">${profile.playedThisWeek ? 'Игра на этой неделе отмечена.' : 'Отметь завершённую игру, чтобы продолжить серию.'}</p></div>
     <button class="secondary" data-action="streak">${icon('local_fire_department')} ${profile.streak}</button></div></section>
+  <section class="panel school-beta-panel"><div class="row"><h2>Школьное расписание</h2><span class="beta-label">Бета · неактивна</span></div>
+    <p class="hint">Заготовка для уроков, тренировок и закрытия площадок. Черновики не занимают время в расписании.</p>
+    <button type="button" class="secondary" data-action="school-beta">Посмотреть бету</button></section>
   ${isDemo ? '<a class="action telegram-launch" href="https://t.me/LetovoSportBot?startapp">Открыть в Telegram</a>' : ''}`;
   if (state.sportsProgress) drawProgressWheel($('sports-wheel-summary'), state.sportsProgress);
 }
@@ -575,7 +625,7 @@ function scheduleGameRefresh() {
   const now = Date.now();
   const hasWaitlist = state.waitlist?.length > 0;
   const deadlines = (state.waitlist ?? []).map((booking) => booking.myWaitlist.expiresAt);
-  const gameChanges = state.mine.flatMap((booking) => [startsAt(booking), endsAt(booking)]);
+  const gameChanges = state.mine.flatMap((booking) => [startsAt(booking), startsAt(booking) + MINUTE_MS, endsAt(booking) - 15 * MINUTE_MS, endsAt(booking)]);
   const next = Math.min(hasWaitlist ? now + 30_000 : Infinity, ...[...deadlines, ...gameChanges].filter((time) => time > now));
   if (!Number.isFinite(next)) return;
   gameRefreshTimer = setTimeout(() => {
@@ -584,6 +634,7 @@ function scheduleGameRefresh() {
     else {
       renderNextGame();
       if (tab === 'mine' && !pending) renderMine();
+      if (appDialog.open && dialogState?.bookingId && !pending) showBooking(dialogState.bookingId);
       scheduleGameRefresh();
     }
   }, next - now + 200);
@@ -700,7 +751,9 @@ function openDialog(markup, details = null) {
   dialogState = details;
   appDialog.classList.toggle('achievements-dialog', Boolean(details?.achievements));
   appDialog.classList.toggle('sports-dialog', Boolean(details?.sportsProgress));
+  appDialog.classList.toggle('school-beta-dialog', Boolean(details?.schoolBeta));
   $('dialog-content').innerHTML = markup;
+  appDialog.scrollTop = 0;
   if (!appDialog.open) appDialog.showModal();
   resetBackButton();
 }
@@ -741,7 +794,7 @@ function showBookingForm(freeEnd, preset) {
     return;
   }
   showBookingEditor({
-    venueId: venue.id, date, visibility: 'open', maxParticipants: 4,
+    venueId: venue.id, date, visibility: 'open', audience: 'all', minParticipants: 2, maxParticipants: 4,
     startMinute: preset?.startMinute ?? free.startMinute,
     endMinute: preset?.endMinute ?? Math.min(free.startMinute + 60, free.endMinute),
   }, free);
@@ -757,7 +810,8 @@ function repeatBooking(id) {
   const followingWeek = moveDate(original.date, 7);
   const lastDate = moveDate(current, 14);
   const date = followingWeek < tomorrow || followingWeek > lastDate ? tomorrow : followingWeek;
-  showBookingEditor({ ...original, date, maxParticipants: original.maxParticipants ?? 4 });
+  showBookingEditor({ ...original, date, maxParticipants: original.maxParticipants ?? 4,
+    endMinute: Math.min(original.originalEndMinute ?? original.endMinute, original.startMinute + bookingDurationLimit(original.venueId)) });
 }
 
 function activeBookingCount() {
@@ -774,6 +828,8 @@ function canCreateBooking() {
 
 function showBookingEditor(draft, free) {
   const { venueId, date, visibility, maxParticipants, startMinute, endMinute } = draft;
+  const audience = draft.audience === 'friends' ? 'friends' : 'all';
+  const minParticipants = draft.minParticipants ?? 1;
   const repeat = !free;
   const current = today();
   const place = venueFor(venueId);
@@ -787,11 +843,21 @@ function showBookingEditor(draft, free) {
         <label>Конец<input name="end" type="time" required step="60" value="${minuteText(endMinute)}" aria-describedby="free-time"></label>
       </div>
       <p id="free-time" class="dialog-p">${free ? `Площадка свободна с ${minuteText(free.startMinute)} до ${minuteText(free.endMinute)} по Москве.` : 'Время по Москве. Проверим, свободна ли площадка, при подтверждении.'}</p>
+      <details class="booking-rules"><summary>До ${bookingDurationLimit(venueId)} минут · правила брони</summary><p>Соседние брони на этой площадке с перерывом до 15 минут считаются вместе. Продление на 30 минут доступно один раз перед окончанием, если дальше свободно.</p></details>
       <label class="capacity-field"><span>Максимум участников</span><input name="maxParticipants" type="number" inputmode="numeric" min="1" max="100" step="1" value="${maxParticipants}" required aria-describedby="capacity-hint"></label>
       <p id="capacity-hint" class="dialog-p">С учётом организатора.</p>
       <div class="visibility-options" role="group" aria-label="Кто может присоединиться">
         <button type="button" class="visibility" data-visibility="open" aria-pressed="${visibility === 'open'}">${icon('group')} Открытая<small>Можно подать заявку на игру.</small></button>
         <button type="button" class="visibility" data-visibility="closed" aria-pressed="${visibility === 'closed'}">${icon('lock')} Закрытая<small>Состав скрыт, заявки отключены.</small></button>
+      </div>
+      <div id="open-game-options"${visibility === 'closed' ? ' hidden' : ''}>
+        <fieldset class="audience-options"><legend>Кому открыта игра</legend>
+          <label><input type="radio" name="audience" value="all" ${audience === 'all' ? 'checked' : ''}><span>Для всех</span></label>
+          <label><input type="radio" name="audience" value="friends" ${audience === 'friends' ? 'checked' : ''}><span>Для друзей</span></label>
+        </fieldset>
+        <p class="dialog-p">В режиме «Для друзей» состав видят и заявки подают только твои друзья. Ссылка на игру сохраняет это правило.</p>
+        <label class="capacity-field"><span>Минимум для игры</span><input name="minParticipants" type="number" inputmode="numeric" min="1" max="${maxParticipants}" step="1" value="${minParticipants}" aria-describedby="minimum-hint"></label>
+        <p class="dialog-p" id="minimum-hint">С учётом тебя. Участие можно подтвердить в игре или через бота с включёнными напоминаниями. Если людей мало, решение остаётся за тобой.</p>
       </div>
       <p id="dialog-error" class="dialog-error" role="alert" hidden></p>
       <button type="submit" class="action">${icon('check')} Подтвердить бронь</button>
@@ -827,6 +893,8 @@ function submitBooking(form) {
   const startMinute = readMinute(data.get('start'));
   const endMinute = readMinute(data.get('end'));
   const maxParticipants = Number(data.get('maxParticipants'));
+  const minParticipants = dialogState.visibility === 'closed' ? 1 : Number(data.get('minParticipants'));
+  const audience = dialogState.visibility === 'closed' ? 'all' : data.get('audience');
   const { venueId, visibility, repeat } = dialogState;
   const targetDate = repeat ? data.get('date') : dialogState.date;
   const current = today();
@@ -842,12 +910,35 @@ function submitBooking(form) {
     showDialogError('Время окончания должно быть позже начала.');
     return;
   }
+  if (endMinute - startMinute > bookingDurationLimit(venueId)) {
+    showDialogError(`Для этой площадки максимум ${bookingDurationLimit(venueId)} минут за бронь.`);
+    return;
+  }
   if (startMinute < OPEN_MINUTE || endMinute > CLOSE_MINUTE || timeAt(targetDate, startMinute) <= Date.now()) {
     showDialogError('Выбери время с 09:00 до 21:00, которое ещё не началось.');
     return;
   }
   if (!Number.isInteger(maxParticipants) || maxParticipants < 1 || maxParticipants > 100) {
     showDialogError('Укажи целое число участников от 1 до 100.');
+    return;
+  }
+  if (!Number.isInteger(minParticipants) || minParticipants < 1 || minParticipants > maxParticipants) {
+    showDialogError('Минимум участников должен быть от 1 до указанного максимума.');
+    return;
+  }
+  let chainStart = startMinute;
+  let chainEnd = endMinute;
+  const neighbors = state.mine.filter((item) => item.relation === 'mine' && item.venueId === venueId && item.date === targetDate);
+  for (let pass = 0; pass < neighbors.length; pass += 1) {
+    for (const item of neighbors) {
+      if (item.startMinute <= chainEnd + 15 && item.endMinute >= chainStart - 15) {
+        chainStart = Math.min(chainStart, item.startMinute);
+        chainEnd = Math.max(chainEnd, item.endMinute);
+      }
+    }
+  }
+  if (chainEnd - chainStart > bookingDurationLimit(venueId)) {
+    showDialogError(`Вместе с соседними бронями получается больше ${bookingDurationLimit(venueId)} минут. Выбери другой промежуток.`);
     return;
   }
   if (!repeat && (dialogState.date !== date || venueId !== venue.id || stateDate !== date)) {
@@ -864,7 +955,7 @@ function submitBooking(form) {
     showDialogError('В это время у тебя уже есть другая игра.');
     return;
   }
-  void act('book', { venueId, startMinute, endMinute, maxParticipants, visibility }, 'Площадка забронирована', targetDate);
+  void act('book', { venueId, startMinute, endMinute, maxParticipants, minParticipants, audience, visibility }, 'Площадка забронирована', targetDate);
 }
 
 async function showNextGame(id, control) {
@@ -880,6 +971,86 @@ async function showNextGame(id, control) {
   row?.focus({ preventScroll: true });
 }
 
+async function openGameById(id) {
+  if (pending) return;
+  const version = ++gameRequestNumber;
+  openDialog(`${dialogHead('Приглашение на игру')}<p class="dialog-p" role="status">Открываем игру…</p>`);
+  try {
+    let booking = gameById(id);
+    if (!booking || booking.relation !== 'mine') {
+      if (isDemo) booking = demoBooking(id).booking;
+      else {
+        const response = await fetch('/api/booking', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store',
+          body: JSON.stringify({ bookingId: id, initData: telegram?.initData }),
+        });
+        const result = await response.json().catch(() => null);
+        if (!response.ok || !result?.booking) throw new Error(result?.error ?? 'Игра недоступна.');
+        booking = result.booking;
+      }
+    }
+    if (version !== gameRequestNumber || !appDialog.open) return;
+    if (booking.date < today() || booking.date > moveDate(today(), 14)) throw new Error('Эта игра уже завершена или недоступна.');
+    date = booking.date;
+    setTab('map');
+    await loadDay(true);
+    if (version !== gameRequestNumber || !appDialog.open) return;
+    const current = state.bookings.find((game) => game.id === id);
+    if (!current || (current.visibility === 'closed' && current.relation !== 'mine')) throw new Error('Игра недоступна. Возможно, она отменена или открыта только для друзей организатора.');
+    venue = venueFor(current.venueId);
+    renderMap();
+    revealVenue(venue.id);
+    renderSchedule({ reset: true });
+    showBooking(id);
+  } catch (error) {
+    if (version === gameRequestNumber && appDialog.open) openDialog(`${dialogHead('Игра недоступна')}<p class="dialog-p">${esc(error.message)}</p>`);
+  }
+}
+
+async function openPendingInvitation() {
+  if (!pendingInvitationId || invitationLoading || pending || !state.profile || requiresProfile()) return;
+  invitationLoading = true;
+  const id = pendingInvitationId;
+  pendingInvitationId = null;
+  try { await openGameById(id); } finally { invitationLoading = false; }
+}
+
+function showShareGame(id) {
+  const booking = gameById(id);
+  if (!booking || booking.visibility !== 'open' || startsAt(booking) <= Date.now()) {
+    message('Пригласить можно в предстоящую открытую игру.');
+    return;
+  }
+  const link = isDemo ? `${location.origin}/?game=${encodeURIComponent(id)}`
+    : `https://t.me/LetovoSportBot?startapp=game_${encodeURIComponent(id)}`;
+  const text = `${venueFor(booking.venueId).name} · ${dateLine(booking)} (МСК)\n${booking.participantCount ?? 1} из ${booking.maxParticipants ?? '—'} участников. ${audienceText(booking)}. Присоединяйся!`;
+  const shareUrl = `https://t.me/share/url?${new URLSearchParams({ url: link, text })}`;
+  openDialog(`${dialogHead('Позвать друзей')}<div class="invitation-preview">
+      <span class="venue-emblem">${icon(venueFor(booking.venueId).icon)}</span><h3>${esc(venueFor(booking.venueId).name)}</h3>
+      <p>${dateLine(booking)} · МСК</p><p>${booking.participantCount ?? 1} из ${booking.maxParticipants ?? '—'} участников · ${audienceText(booking)}</p>
+    </div>
+    <p class="dialog-p">${isDemo ? 'Демонстрационная ссылка работает с играми этого браузера.' : 'По ссылке откроется эта игра в Telegram. Заявку подтверждает организатор.'}</p>
+    ${booking.audience === 'friends' ? '<p class="dialog-p">Вступить смогут только друзья организатора. Пересылка ссылки не меняет доступ.</p>' : ''}
+    <label class="invite-link-label">Ссылка на игру<input id="game-invite-link" type="url" value="${esc(link)}" readonly></label>
+    <div class="dialog-actions"><a class="action" href="${esc(shareUrl)}" target="_blank" rel="noopener noreferrer">Отправить в Telegram</a>
+      <button class="secondary" type="button" data-action="copy-invite">Скопировать ссылку</button></div>`, { shareGame: id });
+}
+
+function showSchoolBeta() {
+  const drafts = readSchoolDrafts();
+  openDialog(`${dialogHead('Школьное расписание · бета')}
+    <div class="beta-notice"><strong>Пока неактивно</strong><p>Можно подготовить черновики уроков, тренировок и закрытия площадок. Они сохраняются только в этом браузере, не меняют брони и не отправляют уведомлений.</p></div>
+    <form id="school-beta-form" class="booking-time-form" novalidate>
+      <label>Площадка<select name="venueId">${VENUES.map((place) => `<option value="${place.id}">${esc(place.name)}</option>`).join('')}</select></label>
+      <label>Дата<input name="date" type="date" required min="${today()}" max="${moveDate(today(), 14)}" value="${moveDate(today(), 1)}"></label>
+      <div class="time-fields"><label>Начало<input name="start" type="time" step="60" value="10:00" required></label><label>Конец<input name="end" type="time" step="60" value="11:00" required></label></div>
+      <label>Причина<select name="reason">${SCHOOL_BETA_REASONS.map((reason) => `<option value="${reason.id}">${reason.name}</option>`).join('')}</select></label>
+      <label>Название, необязательно<input name="title" type="text" maxlength="80" placeholder="Например, школьная тренировка"></label>
+      <p id="dialog-error" class="dialog-error" role="alert" hidden></p><button class="action" type="submit">Сохранить черновик</button>
+    </form>
+    <section class="school-drafts"><h3>Черновики · ${drafts.length}</h3>${drafts.length ? drafts.map((draft) => `<article><strong>${esc(draft.title || SCHOOL_BETA_REASONS.find((item) => item.id === draft.reason)?.name)}</strong><p>${esc(venueFor(draft.venueId).name)} · ${dateLine(draft)}</p><span>Не опубликован</span><button class="secondary" type="button" data-action="remove-school-draft" data-id="${esc(draft.id)}">Удалить черновик</button></article>`).join('') : '<p class="dialog-p">Черновиков пока нет.</p>'}</section>`, { schoolBeta: true });
+}
+
 function showBooking(id) {
   if (stateDate !== date) return;
   const booking = state.bookings.find((item) => item.id === id);
@@ -891,6 +1062,7 @@ function showBooking(id) {
   const players = booking.participants?.filter((item) => item.id !== booking.host?.id) ?? [];
   let footer = '';
   if (own && startsLater) footer = `<button class="danger" data-action="ask-cancel" data-id="${esc(booking.id)}">Отменить бронь</button>`;
+  else if (own && endsAt(booking) > Date.now()) footer = liveHostActions(booking);
   else if (markable) footer = `<button class="action" data-action="played" data-id="${esc(booking.id)}">Отметить игру</button>`;
   else if (booking.myWaitlist && startsLater) footer = `<p class="dialog-p">${waitlistStatus(booking)}${waitlistDeadline(booking)}</p><div class="dialog-actions">${waitlistActions(booking)}</div>${waitlistBotButton()}`;
   else if (booking.myRequest === 'accepted' && startsLater) footer = `<p class="dialog-p">Ты в игре</p><button class="danger" data-action="ask-leave-game" data-id="${esc(booking.id)}">Выйти из игры</button>`;
@@ -905,8 +1077,12 @@ function showBooking(id) {
   }
   const title = own ? 'Твоя бронь' : booking.relation === 'friend' ? 'Бронь друга' : 'Открытая игра';
   const countLine = booking.maxParticipants == null ? '' : `<p class="dialog-p"><strong>${booking.participantCount} из ${booking.maxParticipants}</strong> участников${seatsLeft(booking) === 0 ? ' · мест нет' : ''}</p>`;
+  const sharing = startsLater && booking.visibility === 'open' ? `<button class="secondary" type="button" data-action="share-game" data-id="${esc(id)}">Позвать друзей</button>` : '';
+  const finished = booking.finishedAt ? `<p class="dialog-p">Закончили раньше. Изначально игра была до ${minuteText(booking.originalEndMinute ?? booking.endMinute)}.</p>` : '';
   openDialog(`${dialogHead(title)}<p class="dialog-p">${esc(venueFor(booking.venueId).name)} · ${dateLine(booking)}</p>
-    ${countLine}${personMarkup(booking.host, 'Организатор')}${players.map((person) => personMarkup(person, 'Участник')).join('')}${footer}`, { bookingId: id });
+    ${booking.visibility === 'open' ? `<span class="game-audience">${audienceText(booking)}</span>` : ''}
+    ${finished}${countLine}${personMarkup(booking.host, `Организатор${booking.hostConfirmed ? ' · Будет' : ''}`)}${players.map((person) => personMarkup(person, person.confirmed ? 'Будет' : startsLater ? 'Участник · ждём подтверждения' : 'Участник')).join('')}
+    ${confirmationMarkup(booking)}<div class="dialog-actions">${sharing}${footer}</div>`, { bookingId: id });
 }
 
 async function request({ action, data, date: selectedDate }) {
@@ -941,12 +1117,15 @@ async function loadDay(reset = false) {
     renderAll({ reset });
     if (previous && appDialog.open) {
       const updated = state.bookings.find((booking) => booking.id === dialogId);
-      if (!updated) appDialog.close();
+      if (!updated || (updated.visibility === 'closed' && updated.relation !== 'mine')) appDialog.close();
       else if (previous.myWaitlist?.status !== updated.myWaitlist?.status
         || previous.myWaitlist?.expiresAt !== updated.myWaitlist?.expiresAt
+        || previous.confirmedCount !== updated.confirmedCount || previous.endMinute !== updated.endMinute
+        || previous.myConfirmation !== updated.myConfirmation || previous.audience !== updated.audience
         || seatsLeft(previous) !== seatsLeft(updated)) showBooking(dialogId);
     }
     if (!promptedForProfile && requiresProfile() && !appDialog.open) showProfileForm();
+    if (!requiresProfile()) void openPendingInvitation();
   } catch (error) {
     if (version !== loadNumber) return;
     $('error-message').textContent = error.message;
@@ -979,10 +1158,15 @@ async function act(action, data, success, requestedDate = date) {
       await loadDay();
     }
     const newAwards = (state.achievements ?? []).filter((item) => item.earnedAt && !previousAwards.has(item.id));
-    if (action === 'played' && newAwards.length) showAchievementUnlock(newAwards);
+    if (['played', 'finish'].includes(action) && newAwards.length) showAchievementUnlock(newAwards);
     else {
       if (appDialog.open) appDialog.close();
       if (success) message(success);
+      if (action === 'book' && data.visibility === 'open') {
+        const created = state.mine.find((game) => game.relation === 'mine' && game.date === requestedDate
+          && game.venueId === data.venueId && game.startMinute === data.startMinute && game.endMinute === data.endMinute);
+        if (created) showShareGame(created.id);
+      }
     }
   } catch (error) {
     if (error.status === 409) {
@@ -997,6 +1181,7 @@ async function act(action, data, success, requestedDate = date) {
   } finally {
     pending = false;
     disabled.forEach((button) => { button.disabled = false; });
+    if (pendingInvitationId && !requiresProfile()) void openPendingInvitation();
   }
 }
 
@@ -1055,9 +1240,37 @@ document.addEventListener('click', (event) => {
   if (visibility && dialogState) {
     dialogState.visibility = visibility;
     for (const option of appDialog.querySelectorAll('[data-visibility]')) option.setAttribute('aria-pressed', String(option === button));
+    if ($('open-game-options')) $('open-game-options').hidden = visibility !== 'open';
     return;
   }
   switch (action) {
+    case 'open-game': void openGameById(id); break;
+    case 'share-game': showShareGame(id); break;
+    case 'copy-invite': {
+      const input = $('game-invite-link');
+      if (input) {
+        void navigator.clipboard?.writeText(input.value).then(() => message('Ссылка скопирована')).catch(() => {
+          input.focus(); input.select(); message('Выделил ссылку — её можно скопировать');
+        });
+        if (!navigator.clipboard) { input.focus(); input.select(); }
+      }
+      break;
+    }
+    case 'confirm-attendance': void act('confirmAttendance', { bookingId: id, attending: true }, 'Участие подтверждено'); break;
+    case 'ask-decline-attendance':
+      openDialog(`${dialogHead('Не сможешь прийти?')}<p class="dialog-p">Твоё место освободится, а организатор получит ответ. При необходимости можно будет подать новую заявку.</p><button class="danger" type="button" data-action="decline-attendance" data-id="${esc(id)}">Не смогу, выйти из игры</button>`);
+      break;
+    case 'decline-attendance': void act('confirmAttendance', { bookingId: id, attending: false }, 'Организатор уведомлён. Твоё место свободно.'); break;
+    case 'ask-finish':
+      openDialog(`${dialogHead('Закончили раньше?')}<p class="dialog-p">Площадка станет свободной сейчас. Сыгранное время сохранится в твоём прогрессе, участники получат уведомление.</p><button class="action" type="button" data-action="finish-game" data-id="${esc(id)}">Завершить игру и освободить площадку</button>`);
+      break;
+    case 'finish-game': void act('finish', { bookingId: id }, 'Игра завершена. Площадка свободна.'); break;
+    case 'ask-extend':
+      openDialog(`${dialogHead('Продлить игру?')}<p class="dialog-p">Добавим ${BOOKING_EXTENSION_MINUTES} минут, если площадка и участники свободны. Продление доступно один раз.</p><button class="action" type="button" data-action="extend-game" data-id="${esc(id)}">Продлить на ${BOOKING_EXTENSION_MINUTES} минут</button>`);
+      break;
+    case 'extend-game': void act('extend', { bookingId: id }, 'Игра продлена на 30 минут'); break;
+    case 'school-beta': showSchoolBeta(); break;
+    case 'remove-school-draft': removeSchoolDraft(id); showSchoolBeta(); break;
     case 'player-profile': void showPlayerProfile(id); break;
     case 'progress-visibility':
       void act('settings', { showSportsProgress: state.profile.showSportsProgress === false }, 'Видимость прогресса обновлена');
@@ -1130,6 +1343,17 @@ document.addEventListener('click', (event) => {
 });
 
 document.addEventListener('submit', (event) => {
+  if (event.target.id === 'school-beta-form') {
+    event.preventDefault();
+    const fields = new FormData(event.target);
+    try {
+      saveSchoolDraft({ venueId: fields.get('venueId'), date: fields.get('date'), reason: fields.get('reason'),
+        title: fields.get('title'), startMinute: readMinute(fields.get('start')), endMinute: readMinute(fields.get('end')) });
+      showSchoolBeta();
+      message('Черновик сохранён. Расписание не изменено.');
+    } catch (error) { showDialogError(error.message); }
+    return;
+  }
   if (event.target.id === 'profile-name-form') {
     event.preventDefault();
     const fields = new FormData(event.target);
@@ -1151,6 +1375,16 @@ document.addEventListener('submit', (event) => {
   event.preventDefault();
   const query = new FormData(event.target).get('query').trim();
   if (query) void act('addFriend', { query }, 'Запрос отправлен');
+});
+
+document.addEventListener('input', (event) => {
+  if (event.target.name !== 'maxParticipants' || event.target.form?.id !== 'booking-time-form') return;
+  const minimum = event.target.form.elements.minParticipants;
+  const maximum = Number(event.target.value);
+  if (minimum && Number.isInteger(maximum) && maximum >= 1 && maximum <= 100) {
+    minimum.max = String(maximum);
+    if (Number(minimum.value) > maximum) minimum.value = String(maximum);
+  }
 });
 
 appDialog.addEventListener('close', () => {
