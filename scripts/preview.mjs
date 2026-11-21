@@ -9,7 +9,7 @@ const known = new Map([
   ['/maps/letovo-satellite.jpg', ['maps/letovo-satellite.jpg', 'image/jpeg']],
   ['/brand/letovofit-avatar.png', ['brand/letovofit-avatar.png', 'image/png']],
   ...['style', 'search'].map((name) => [`/${name}.css`, [`${name}.css`, 'text/css']]),
-  ...['app', 'domain', 'demo', 'campus', 'search', 'progress-wheel', 'notifications', 'map-gestures', 'telegram-gestures'].map((name) => [`/${name}.mjs`, [`${name}.mjs`, 'text/javascript']]),
+  ...['app', 'domain', 'demo', 'campus', 'campus-schematic', 'search', 'progress-wheel', 'notifications', 'map-gestures', 'telegram-gestures'].map((name) => [`/${name}.mjs`, [`${name}.mjs`, 'text/javascript']]),
 ]);
 
 createServer(async (req, res) => {

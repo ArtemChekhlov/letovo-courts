@@ -1,3 +1,4 @@
+import { drawSchematicCampus } from './campus-schematic.mjs';
 import { MAP_CENTER, MAP_WORLD_SCALE, SATELLITE_HEIGHT, SATELLITE_WIDTH, pins } from './campus.mjs';
 import { demoBooking, demoPlayerProfile, demoRequest, demoWatch } from './demo.mjs';
 import { ACHIEVEMENTS, BOOKING_EXTENSION_MINUTES, CLOSE_MINUTE, GAME_FORMATS, MAX_ACTIVE_BOOKINGS, MAX_VENUE_WATCHES, MINUTE_MS, OPEN_MINUTE, SKILL_LEVELS, SPORTS, TEAMS, TIME_ZONE, VENUES, bookingDurationLimit, bookingPreferences, findWatchWindow, gameFormatName, isDateKey, moveDate, skillLevelName, sportsSkills, timeAt, today } from './domain.mjs';
@@ -787,6 +788,21 @@ function selectVenue(id, control) {
   resetBackButton();
 }
 
+let schematicDrawn = false;
+function setMapStyle(style, save = true) {
+  const selected = style === 'schematic' ? 'schematic' : 'satellite';
+  if (selected === 'schematic' && !schematicDrawn) {
+    drawSchematicCampus($('campus-schematic'));
+    schematicDrawn = true;
+  }
+  $('campus').hidden = selected !== 'satellite';
+  $('campus-schematic').hidden = selected !== 'schematic';
+  $('map-pan').closest('.map-card').dataset.mapStyle = selected;
+  document.querySelectorAll('[data-action="map-style"]').forEach(button => button.setAttribute('aria-pressed', String(button.dataset.id === selected)));
+  $('map-viewport').setAttribute('aria-label', `${selected === 'schematic' ? 'Рисованная' : 'Спутниковая'} карта кампуса. Карту можно сдвигать одним пальцем и масштабировать двумя`);
+  if (save) { try { localStorage.setItem('letovo-fit-map-style', selected); } catch {} }
+}
+
 function revealVenue(id) {
   const point = pins[id];
   const viewport = $('map-viewport');
@@ -1547,6 +1563,7 @@ document.addEventListener('click', (event) => {
       });
       break;
     case 'notification-mode': askNotificationMode(id); break;
+    case 'map-style': setMapStyle(id); break;
     case 'pair-streak': showPairStreak(id); break;
     case 'streak': showStreak(); break;
     case 'streak-mine': {
@@ -1680,6 +1697,9 @@ $('pins').innerHTML = VENUES.map((place) => {
 }).join('');
 $('venue-count').textContent = `${VENUES.length} ${plural(VENUES.length, ['площадка', 'площадки', 'площадок'])}`;
 $('mode').hidden = !isDemo;
+let savedMapStyle = 'satellite';
+try { savedMapStyle = localStorage.getItem('letovo-fit-map-style') ?? 'satellite'; } catch {}
+setMapStyle(savedMapStyle, false);
 const mapViewport = $('map-viewport');
 setMapWidth(Math.max(mapViewport.clientWidth, 860) * MAP_WORLD_SCALE);
 mapViewport.scrollTo({ left: $('map-pan').offsetWidth * MAP_CENTER.x - mapViewport.clientWidth / 2, top: $('map-pan').offsetHeight * MAP_CENTER.y - mapViewport.clientHeight / 2, behavior: 'instant' });
