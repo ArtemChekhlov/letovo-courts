@@ -1,4 +1,4 @@
-import { ACHIEVEMENTS, BOOKING_EXTENSION_MINUTES, CLOSE_MINUTE, MAX_ACTIVE_BOOKINGS, MAX_VENUE_WATCHES, MINUTE_MS, OPEN_MINUTE, TEAMS, VENUES, achievementStats, bookingDurationLimit, bookingPreferences, findWatchWindow, isDateKey, moveDate, sportsProgress, timeAt, today, weeklyStreak, weekStart } from './domain.mjs';
+import { ACHIEVEMENTS, BOOKING_EXTENSION_MINUTES, CLOSE_MINUTE, GAME_FORMATS, MAX_ACTIVE_BOOKINGS, MAX_VENUE_WATCHES, MINUTE_MS, OPEN_MINUTE, SKILL_LEVELS, TEAMS, VENUES, achievementStats, bookingDurationLimit, bookingPreferences, findWatchWindow, isDateKey, moveDate, sportsProgress, sportsSkills, timeAt, today, weeklyStreak, weekStart } from './domain.mjs';
 
 const STORAGE_KEY = 'letovo-courts-demo-v1';
 const SELF = '100';
@@ -21,10 +21,10 @@ function nextId(db, prefix) {
   return `${prefix}-${db.sequence}`;
 }
 
-function createBooking(db, venueId, date, startMinute, endMinute, visibility, hostId, maxParticipants, audience = 'all', minParticipants = 1) {
+function createBooking(db, venueId, date, startMinute, endMinute, visibility, hostId, maxParticipants, audience = 'all', minParticipants = 1, gameFormat = 'casual', skillLevel = 'any') {
   const booking = {
     id: nextId(db, 'booking'), venueId, date, startMinute, endMinute, visibility, hostId, maxParticipants,
-    audience, minParticipants, revision: 0, confirmations: [], requests: [], waitlist: [], playedBy: [],
+    audience, minParticipants, gameFormat, skillLevel, revision: 0, confirmations: [], requests: [], waitlist: [], playedBy: [],
   };
   db.bookings.push(booking);
   return booking;
@@ -116,9 +116,13 @@ function loadDemo(currentDate) {
     for (const booking of saved.bookings) {
       booking.audience ??= 'all';
       booking.minParticipants ??= 1;
+      booking.gameFormat = GAME_FORMATS.some(({ id }) => id === booking.gameFormat) ? booking.gameFormat : 'casual';
+      booking.skillLevel = SKILL_LEVELS.some(({ id }) => id === booking.skillLevel) ? booking.skillLevel : 'any';
       booking.confirmations ??= [];
       booking.revision ??= 0;
     }
+    saved.profile.bookingPreferences = bookingPreferences(saved.profile.bookingPreferences);
+    saved.profile.sportsSkills = sportsSkills(saved.profile.sportsSkills);
     saved.watches ??= [];
   } catch {
     // Storage may be disabled by the browser. Keep this tab usable in memory.
@@ -215,6 +219,8 @@ function visibleBooking(db, booking) {
     result.host = person(db, hostId);
     result.participants = acceptedRequests(booking).map(({ userId }) => ({ ...person(db, userId), confirmed: booking.confirmations?.includes(userId) ?? false }));
     result.audience = booking.audience ?? 'all';
+    result.gameFormat = booking.gameFormat === 'competitive' ? 'competitive' : 'casual';
+    result.skillLevel = SKILL_LEVELS.some(({ id }) => id === booking.skillLevel) ? booking.skillLevel : 'any';
     result.revision = booking.revision ?? 0;
     result.rescheduledAt = booking.rescheduledAt ?? null;
     result.minParticipants = booking.minParticipants ?? 1;
@@ -278,13 +284,20 @@ function demoSportSummary(db, playerId, now) {
   return { achievements, achievementStats: stats, sportsProgress: sportsProgress(played, now) };
 }
 
-export function demoPlayerProfile(userId) {
+export function demoPlayerProfile(userId, viewerId = SELF) {
   if (!DEMO_PROFILES[userId]) throw new Error('Этот игрок ещё не открыл приложение.');
   const now = Date.now();
   const db = loadDemo(today(now));
+  const progressVisible = userId === viewerId || (userId === SELF
+    ? db.profile.showSportsProgress !== false
+    : DEMO_PROFILES[userId].progressVisible !== false);
+  const skills = userId === SELF ? sportsSkills(db.profile.sportsSkills) : sportsSkills(DEMO_PROFILES[userId].sportsSkills);
   return {
-    profile: { ...person(db, userId), isSelf: userId === SELF, progressVisible: true },
-    ...demoSportSummary(db, userId, now),
+    profile: {
+      ...person(db, userId), isSelf: userId === SELF, progressVisible,
+      ...(progressVisible ? { sportsSkills: skills } : {}),
+    },
+    ...(progressVisible ? demoSportSummary(db, userId, now) : { sportsProgress: null, achievements: [] }),
   };
 }
 
@@ -331,6 +344,7 @@ function readState(db, date, currentDate, now) {
     streak: weeklyStreak(playedDates, currentDate),
     playedThisWeek: playedDates.some((date) => date >= week && date <= currentDate),
     showSportsProgress: db.profile.showSportsProgress !== false,
+    sportsSkills: sportsSkills(db.profile.sportsSkills),
     bookingPreferences: bookingPreferences(db.profile.bookingPreferences),
   };
   const bookings = db.bookings.filter((booking) => booking.date === date).sort(sortByDateThenStart);
@@ -397,6 +411,10 @@ function mutate(db, date, action, data, now) {
       const { venueId, startMinute, endMinute, visibility, maxParticipants } = data;
       const audience = visibility === 'closed' ? 'all' : data.audience ?? 'all';
       const minParticipants = visibility === 'closed' ? 1 : data.minParticipants ?? 1;
+      const gameFormat = data.gameFormat ?? 'casual';
+      const skillLevel = data.skillLevel ?? 'any';
+      if (!GAME_FORMATS.some(({ id }) => id === gameFormat)) throw new Error('Выбери формат игры.');
+      if (!SKILL_LEVELS.some(({ id }) => id === skillLevel)) throw new Error('Выбери уровень участников.');
       if (!VENUES.some(({ id }) => id === venueId)) throw new Error('Выбери площадку.');
       if (!Number.isInteger(startMinute) || !Number.isInteger(endMinute) || startMinute < OPEN_MINUTE || endMinute > CLOSE_MINUTE || endMinute <= startMinute) {
         throw new Error('Выбери время начала и конца между 09:00 и 21:00.');
@@ -413,7 +431,8 @@ function mutate(db, date, action, data, now) {
       requireUpcoming(interval, now);
       if (db.bookings.some((booking) => booking.hostId === SELF && booking.venueId === venueId && booking.date === date
         && booking.startMinute === startMinute && booking.endMinute === endMinute && booking.visibility === visibility
-        && booking.maxParticipants === maxParticipants && (booking.audience ?? 'all') === audience && (booking.minParticipants ?? 1) === minParticipants)) return;
+        && booking.maxParticipants === maxParticipants && (booking.audience ?? 'all') === audience && (booking.minParticipants ?? 1) === minParticipants
+        && (booking.gameFormat ?? 'casual') === gameFormat && (booking.skillLevel ?? 'any') === skillLevel)) return;
       const activeCount = db.bookings.filter((booking) =>
         booking.hostId === SELF && timeAt(booking.date, booking.endMinute) > now).length;
       if (activeCount >= MAX_ACTIVE_BOOKINGS) throw new Error('Можно держать не более трёх активных броней. Отмени одну из своих предстоящих броней.');
@@ -430,9 +449,9 @@ function mutate(db, date, action, data, now) {
         }
       }
       if (right - left > bookingDurationLimit(venueId)) throw new Error('Соседние брони с перерывом до 15 минут считаются вместе. Превышен лимит длительности.');
-      const created = createBooking(db, venueId, date, startMinute, endMinute, visibility, SELF, maxParticipants, audience, minParticipants);
+      const created = createBooking(db, venueId, date, startMinute, endMinute, visibility, SELF, maxParticipants, audience, minParticipants, gameFormat, skillLevel);
       if (data.sourceBookingId) created.sourceBookingId = data.sourceBookingId;
-      db.profile.bookingPreferences = { duration: endMinute-startMinute, maxParticipants, minParticipants, audience, visibility };
+      db.profile.bookingPreferences = { duration: endMinute-startMinute, maxParticipants, minParticipants, audience, visibility, gameFormat, skillLevel };
       return;
     }
     case 'reschedule': {
@@ -634,7 +653,21 @@ function mutate(db, date, action, data, now) {
       }
       if (data.reminders !== undefined && typeof data.reminders !== 'boolean') throw new Error('Проверь настройку напоминаний.');
       if (data.showSportsProgress !== undefined && typeof data.showSportsProgress !== 'boolean') throw new Error('Проверь видимость прогресса.');
+      let skills;
+      if (data.sportsSkills !== undefined) {
+        let raw = data.sportsSkills;
+        try { if (typeof raw === 'string') raw = JSON.parse(raw); } catch { raw = null; }
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw new Error('Проверь уровни по видам спорта.');
+        const sports = new Set(VENUES.map(({ sport }) => sport));
+        for (const [sport, skill] of Object.entries(raw)) {
+          if (!sports.has(sport) || !SKILL_LEVELS.some(({ id }) => id === skill) || skill === 'any') {
+            throw new Error('Выбери допустимый уровень для каждого вида спорта.');
+          }
+        }
+        skills = sportsSkills(raw);
+      }
       if (data.team !== undefined) db.profile.team = data.team;
+      if (skills !== undefined) db.profile.sportsSkills = skills;
       if (data.notificationMode !== undefined && !['all', 'important', 'none'].includes(data.notificationMode)) throw new Error('Выбери режим рассылки.');
       const mode = data.notificationMode ?? (data.reminders === undefined ? undefined : data.reminders ? 'all' : 'none');
       if (mode !== undefined) { db.profile.notificationMode = mode; db.profile.reminders = mode !== 'none'; }

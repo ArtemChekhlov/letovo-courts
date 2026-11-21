@@ -1,6 +1,6 @@
 import { drawCampus, pins } from './campus.mjs';
 import { demoBooking, demoPlayerProfile, demoRequest, demoWatch } from './demo.mjs';
-import { ACHIEVEMENTS, BOOKING_EXTENSION_MINUTES, CLOSE_MINUTE, MAX_ACTIVE_BOOKINGS, MAX_VENUE_WATCHES, MINUTE_MS, OPEN_MINUTE, TEAMS, TIME_ZONE, VENUES, bookingDurationLimit, bookingPreferences, findWatchWindow, isDateKey, moveDate, timeAt, today } from './domain.mjs';
+import { ACHIEVEMENTS, BOOKING_EXTENSION_MINUTES, CLOSE_MINUTE, GAME_FORMATS, MAX_ACTIVE_BOOKINGS, MAX_VENUE_WATCHES, MINUTE_MS, OPEN_MINUTE, SKILL_LEVELS, SPORTS, TEAMS, TIME_ZONE, VENUES, bookingDurationLimit, bookingPreferences, findWatchWindow, gameFormatName, isDateKey, moveDate, skillLevelName, sportsSkills, timeAt, today } from './domain.mjs';
 import { mountGameSearch } from './search.mjs';
 import { drawProgressWheel } from './progress-wheel.mjs';
 import { clampMapWidth, mountMapGestures, zoomAround } from './map-gestures.mjs';
@@ -154,6 +154,15 @@ function gameById(id) {
 
 function audienceText(booking) {
   return booking.audience === 'friends' ? 'Для друзей организатора' : 'Для всех';
+}
+
+function formatText(booking) {
+  return `${gameFormatName(booking?.gameFormat)} · ${skillLevelName(booking?.skillLevel ?? 'any', true)}`;
+}
+
+function formatBadges(booking, showAny = false) {
+  if (!showAny && (!booking?.skillLevel || booking.skillLevel === 'any') && (!booking?.gameFormat || booking.gameFormat === 'casual')) return '';
+  return `<span class="game-format">${esc(gameFormatName(booking?.gameFormat))}</span><span class="game-skill">${esc(skillLevelName(booking?.skillLevel ?? 'any', true))}</span>`;
 }
 
 function liveHostActions(booking) {
@@ -375,7 +384,7 @@ function renderMine() {
     const details = !ended ? `<button type="button" class="secondary" data-action="open-game" data-id="${esc(booking.id)}">Подробнее</button>` : '';
     const move = !started && booking.relation === 'mine' ? `<button type="button" class="secondary" data-action="reschedule-game" data-id="${esc(booking.id)}">Перенести</button>` : '';
     const finished = booking.finishedAt ? `<small>Завершена раньше · планировали до ${minuteText(booking.originalEndMinute ?? booking.endMinute)}</small>` : '';
-    return `<div class="game-visit"><div class="row booking-row"><span class="person"><span class="venue-emblem">${icon(venueIcons[place.id])}</span><span class="person-body"><b>${esc(place.name)}</b><small>${dateLine(booking)}</small><small>${esc(label)}</small>${finished}${current}</span></span><span class="row-actions">${details}${invite}${move}${repeat}${actions}</span></div>${confirmationMarkup(booking)}</div>`;
+    return `<div class="game-visit"><div class="row booking-row"><span class="person"><span class="venue-emblem">${icon(venueIcons[place.id])}</span><span class="person-body"><b>${esc(place.name)}</b><small>${dateLine(booking)}</small><small>${esc(label)}</small><small class="game-format-line">${esc(formatText(booking))}</small>${finished}${current}</span></span><span class="row-actions">${details}${invite}${move}${repeat}${actions}</span></div>${confirmationMarkup(booking)}</div>`;
   }).join('');
   const waitlist = (state.waitlist ?? []).map((booking) => `<article class="waitlist-card${booking.myWaitlist.expiresAt > now ? ' has-offer' : ''}">
     <div><h3>${esc(venueFor(booking.venueId).name)}</h3><p class="hint">${dateLine(booking)}</p></div>
@@ -419,7 +428,7 @@ function renderFriends() {
   const games = (state.friendGames ?? []).map((booking) => {
     const place = venueFor(booking.venueId);
     return `<article class="friend-game">
-      <div class="friend-game-head"><div><h3>${esc(place.name)}</h3><p>${dateLine(booking)}</p></div>${placesText(booking) ? `<small>${placesText(booking)}</small>` : ''}</div>
+      <div class="friend-game-head"><div><h3>${esc(place.name)}</h3><p>${dateLine(booking)}</p><div class="game-format-badges">${formatBadges(booking, true)}</div></div>${placesText(booking) ? `<small>${placesText(booking)}</small>` : ''}</div>
       <div class="friend-game-actions">${personMarkup(booking.host)}<button class="action" type="button" data-action="join" data-id="${esc(booking.id)}">Подать заявку</button></div>
     </article>`;
   }).join('');
@@ -517,7 +526,7 @@ function renderSettings() {
       ${personMarkup(profile, profile.username || isDemo ? '' : `Telegram ID · ${profile.id}`)}
       <button class="secondary profile-edit" type="button" data-action="edit-profile">${profile.profileComplete ? 'Изменить имя' : 'Указать имя'}</button>
     </div>
-  </section>${sportsProgressPanel()}${achievementsPanel()}<section class="panel">
+  </section>${sportsSkillsPanel()}${sportsProgressPanel()}${achievementsPanel()}<section class="panel">
     <h2>Команды Летово</h2>
     <p class="hint">Укажи свою команду. Её название и цвет рамки будут видны в профиле и открытых играх.</p>
     <div class="team-options">${choices.join('')}<button type="button" data-action="team" data-id="" aria-pressed="${!hasTeam}">Без команды</button></div>
@@ -528,6 +537,19 @@ function renderSettings() {
   </section>
   ${isDemo ? '<a class="action telegram-launch" href="https://t.me/LetovoSportBot?startapp">Открыть в Telegram</a>' : ''}`;
   if (state.sportsProgress) drawProgressWheel($('sports-wheel-summary'), state.sportsProgress);
+}
+
+function sportsSkillsPanel() {
+  const skills = sportsSkills(state.profile?.sportsSkills);
+  return `<section class="panel sports-skills-panel" aria-labelledby="sports-skills-heading">
+    <h2 id="sports-skills-heading">Мой уровень в спорте</h2>
+    <p class="hint">Это субъективная оценка для подбора игр. Она не влияет на XP и достижения за сыгранные игры.</p>
+    <div class="sports-skills-grid">${SPORTS.map((sport) => `<label class="sport-skill-field"><span>${icon(sport.icon)}${esc(sport.name)}</span>
+      <select data-action="sport-skill" data-sport="${esc(sport.name)}" aria-label="Уровень: ${esc(sport.name)}">
+        ${SKILL_LEVELS.map((level) => `<option value="${level.id}" ${(skills[sport.name] ?? 'any') === level.id ? 'selected' : ''}>${esc(level.id === 'any' ? 'Не указан' : level.name)}</option>`).join('')}
+      </select></label>`).join('')}</div>
+    ${state.profile.showSportsProgress === false ? '<p class="hint">Прогресс скрыт: другие игроки не увидят твои уровни, пока видимость выключена.</p>' : ''}
+  </section>`;
 }
 
 function sportsProgressPanel() {
@@ -556,6 +578,7 @@ function sportProgressCard(sport) {
 
 function sportsProfileMarkup(player, progress, achievements) {
   const handle = telegramHandle(player);
+  const skills = sportsSkills(player.sportsSkills);
   const team = teamFor(player.team);
   const earnedIds = new Set(achievements.filter((item) => item.earnedAt).map((item) => item.id));
   const earned = ACHIEVEMENTS.filter((item) => earnedIds.has(item.id));
@@ -567,6 +590,7 @@ function sportsProfileMarkup(player, progress, achievements) {
       <span class="profile-avatar" style="--team:${team?.color ?? '#9db294'}">${avatarMarkup(player)}</span>
       <div><h3>${esc(title)}</h3>${handle && handle !== title ? `<p>${esc(handle)}</p>` : ''}${team ? `<small>${esc(team.name)}</small>` : ''}</div>
     </div>
+    ${player.progressVisible !== false ? `<div class="profile-sports-skills">${SPORTS.map((sport) => `<span>${icon(sport.icon)}<b>${esc(sport.name)}</b><small>${esc(skills[sport.name] ? skillLevelName(skills[sport.name]) : 'Не указан')}</small></span>`).join('')}</div>` : ''}
     ${progress ? `<section class="sport-profile-stats">
       <div><span>Общий уровень</span><strong>${progress.level}</strong></div>
       <div><span>Сыграно игр</span><strong>${progress.totalGames}</strong></div>
@@ -919,6 +943,8 @@ function showBookingEditor(draft, free) {
   const { venueId, date, visibility, maxParticipants, startMinute, endMinute } = draft;
   const audience = draft.audience === 'friends' ? 'friends' : 'all';
   const minParticipants = draft.minParticipants ?? 1;
+  const gameFormat = GAME_FORMATS.some(({ id }) => id === draft.gameFormat) ? draft.gameFormat : 'casual';
+  const skillLevel = SKILL_LEVELS.some(({ id }) => id === draft.skillLevel) ? draft.skillLevel : 'any';
   const repeat = !free;
   const current = today();
   const place = venueFor(venueId);
@@ -941,6 +967,12 @@ function showBookingEditor(draft, free) {
         <button type="button" class="visibility" data-visibility="open" aria-pressed="${visibility === 'open'}">${icon('group')} Открытая<small>Можно подать заявку на игру.</small></button>
         <button type="button" class="visibility" data-visibility="closed" aria-pressed="${visibility === 'closed'}">${icon('lock')} Закрытая<small>Состав скрыт, заявки отключены.</small></button>
       </div>
+      <fieldset class="format-options"><legend>Формат игры</legend>
+        ${GAME_FORMATS.map((format) => `<label><input type="radio" name="gameFormat" value="${format.id}" ${gameFormat === format.id ? 'checked' : ''}><span>${esc(format.name)}</span></label>`).join('')}
+      </fieldset>
+      <fieldset class="format-options"><legend>Уровень участников</legend>
+        ${SKILL_LEVELS.map((level) => `<label><input type="radio" name="skillLevel" value="${level.id}" ${skillLevel === level.id ? 'checked' : ''}><span>${esc(skillLevelName(level.id, true))}</span></label>`).join('')}
+      </fieldset>
       <div id="open-game-options"${visibility === 'closed' ? ' hidden' : ''}>
         <fieldset class="audience-options"><legend>Кому открыта игра</legend>
           <label><input type="radio" name="audience" value="all" ${audience === 'all' ? 'checked' : ''}><span>Для всех</span></label>
@@ -956,6 +988,7 @@ function showBookingEditor(draft, free) {
       <button type="submit" class="action booking-submit">${icon('check')} Забронировать</button>
     </form>`,
   { venueId, date, visibility, repeat, sourceBookingId: repeat ? draft.id : undefined, bookingForm: true });
+  refreshBookingSummary();
 }
 
 function refreshBookingSummary() {
@@ -963,8 +996,9 @@ function refreshBookingSummary() {
   const summary = $('booking-options-summary');
   if (!form || !summary) return;
   const data = new FormData(form);
-  summary.textContent = dialogState?.visibility === 'closed' ? 'Закрытая бронь · состав скрыт · Настройки'
-    : `${data.get('audience') === 'friends' ? 'Для друзей' : 'Для всех'} · минимум ${data.get('minParticipants')} · Настройки`;
+  const format = `${gameFormatName(data.get('gameFormat'))} · ${skillLevelName(data.get('skillLevel'), true)}`;
+  summary.textContent = dialogState?.visibility === 'closed' ? `Закрытая бронь · ${format} · Настройки`
+    : `${data.get('audience') === 'friends' ? 'Для друзей' : 'Для всех'} · минимум ${data.get('minParticipants')} · ${format} · Настройки`;
 }
 
 function showRescheduleForm(id) {
@@ -1067,6 +1101,8 @@ function submitBooking(form) {
   const maxParticipants = Number(data.get('maxParticipants'));
   const minParticipants = dialogState.visibility === 'closed' ? 1 : Number(data.get('minParticipants'));
   const audience = dialogState.visibility === 'closed' ? 'all' : data.get('audience');
+  const gameFormat = data.get('gameFormat') ?? 'casual';
+  const skillLevel = data.get('skillLevel') ?? 'any';
   const { venueId, visibility, repeat } = dialogState;
   const targetDate = repeat ? data.get('date') : dialogState.date;
   const current = today();
@@ -1098,6 +1134,14 @@ function submitBooking(form) {
     showDialogError('Минимум участников должен быть от 1 до указанного максимума.');
     return;
   }
+  if (!GAME_FORMATS.some(({ id }) => id === gameFormat)) {
+    showDialogError('Выбери формат игры.');
+    return;
+  }
+  if (!SKILL_LEVELS.some(({ id }) => id === skillLevel)) {
+    showDialogError('Выбери уровень участников.');
+    return;
+  }
   let chainStart = startMinute;
   let chainEnd = endMinute;
   const neighbors = state.mine.filter((item) => item.relation === 'mine' && item.venueId === venueId && item.date === targetDate);
@@ -1127,7 +1171,7 @@ function submitBooking(form) {
     showDialogError('В это время у тебя уже есть другая игра.');
     return;
   }
-  void act('book', { venueId, startMinute, endMinute, maxParticipants, minParticipants, audience, visibility, ...(repeat ? { sourceBookingId: dialogState.sourceBookingId } : {}) }, 'Площадка забронирована', targetDate);
+  void act('book', { venueId, startMinute, endMinute, maxParticipants, minParticipants, audience, visibility, gameFormat, skillLevel, ...(repeat ? { sourceBookingId: dialogState.sourceBookingId } : {}) }, 'Площадка забронирована', targetDate);
 }
 
 async function showNextGame(id, control) {
@@ -1238,6 +1282,7 @@ function showBooking(id) {
   const finished = booking.finishedAt ? `<p class="dialog-p">Закончили раньше. Изначально игра была до ${minuteText(booking.originalEndMinute ?? booking.endMinute)}.</p>` : '';
   openDialog(`${dialogHead(title)}<p class="dialog-p">${esc(venueFor(booking.venueId).name)} · ${dateLine(booking)}</p>
     ${booking.visibility === 'open' ? `<span class="game-audience">${audienceText(booking)}</span>` : ''}
+    <div class="game-format-badges">${formatBadges(booking, true)}</div>
     ${finished}${countLine}${personMarkup(booking.host, `Организатор${booking.hostConfirmed ? ' · Будет' : ''}`)}${players.map((person) => personMarkup(person, person.confirmed ? 'Будет' : startsLater ? 'Участник · ждём подтверждения' : 'Участник')).join('')}
     ${confirmationMarkup(booking)}<div class="dialog-actions">${sharing}${footer}</div>`, { bookingId: id });
 }
@@ -1299,7 +1344,7 @@ async function act(action, data, success, requestedDate = date) {
   syncTelegramSubmit();
   const version = ++loadNumber;
   const previousAwards = new Set((state.achievements ?? []).filter((item) => item.earnedAt).map((item) => item.id));
-  const disabled = [...document.querySelectorAll('button:not(:disabled)')].filter((button) => button.closest('dialog, #mine-content, #friends-content, #notifications-content, #settings-content, #game-search'));
+  const disabled = [...document.querySelectorAll('button:not(:disabled), select[data-action="sport-skill"]:not(:disabled)')].filter((button) => button.closest('dialog, #mine-content, #friends-content, #notifications-content, #settings-content, #game-search'));
   disabled.forEach((button) => { button.disabled = true; });
   try {
     const result = await request({ action, data, date: requestedDate });
@@ -1328,6 +1373,7 @@ async function act(action, data, success, requestedDate = date) {
       if (action === 'watchVenue' || action === 'removeWatch' || action === 'reschedule') setTab('mine');
     }
   } catch (error) {
+    if (action === 'settings' && tab === 'settings') renderSettings();
     if (error.status === 409) {
       await loadDay();
       if (action !== 'saveProfile' && requiresProfile()) {
@@ -1561,6 +1607,15 @@ document.addEventListener('submit', (event) => {
   event.preventDefault();
   const query = new FormData(event.target).get('query').trim();
   if (query) void act('addFriend', { query }, 'Запрос отправлен');
+});
+
+document.addEventListener('change', (event) => {
+  const select = event.target.closest?.('select[data-action="sport-skill"]');
+  if (!select) return;
+  const skills = sportsSkills(state.profile?.sportsSkills);
+  if (select.value === 'any') delete skills[select.dataset.sport];
+  else skills[select.dataset.sport] = select.value;
+  void act('settings', { sportsSkills: skills }, 'Уровень сохранён');
 });
 
 document.addEventListener('input', (event) => {
