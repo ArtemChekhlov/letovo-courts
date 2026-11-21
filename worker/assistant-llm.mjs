@@ -74,7 +74,7 @@ export async function aiPlan(text, context, history, env) {
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${env.LETOVO_API_KEY}` },
     body: JSON.stringify({ model: aiModel, messages: [{ role: "system", content: system }, { role: "system", content: `Context: ${safeContext}` }, ...safeHistory, { role: "user", content: aiClean(text, 4000) }], stream: false, max_tokens: 4096, reasoning_effort: "low", response_format: { type: "json_object" } }),
   }).catch(() => aiFail("Ассистент временно недоступен."));
-  if (!response.ok) aiFail("Ассистент временно недоступен.");
+  if (!response.ok) aiFail(`Школьный API ответил HTTP ${response.status}.`);
   const data = await response.json().catch(() => null), raw = data?.choices?.[0]?.message?.content;
   if (typeof raw !== "string" || !raw.trim()) aiFail("Модель не вернула план.");
   let parsed;

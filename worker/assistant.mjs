@@ -93,6 +93,7 @@ export async function handleAiUpdate(update, env, services) {
     if (!claim) return true;
   }
   const actorId = String(message.from.id), chatId = message.chat.id;
+  let stage = 'dispatch';
   const extra = { ...(message.message_thread_id ? { message_thread_id: message.message_thread_id } : {}) };
   try {
     if (group && await aiGroupCommand(message, text, env, services)) return true;
@@ -109,11 +110,14 @@ export async function handleAiUpdate(update, env, services) {
     }
     text = text.replace(/^\/(play|book)(?:@\w+)?\s*/i, '').replace(/@LetovoSportBot\b/ig, '').trim().slice(0, 4000);
     if (!text) { await services.send(chatId, 'На какой площадке и когда хочешь поиграть? Например: «Теннис завтра после 17:00 на час».', extra); return true; }
+    stage = 'snapshot';
     const context = await services.snapshot(actorId);
     const saved = await aiStatement(env, 'SELECT messages,updated_at FROM ai_history WHERE actor_id=? AND chat_id=?', actorId, String(chatId)).first();
     let history = [];
     if (saved?.updated_at > Date.now() - 30 * 60_000) { try { history = JSON.parse(saved.messages).slice(-6); } catch { /* Start fresh. */ } }
+    stage = 'model';
     const plan = await aiPlan(text, { ...context, currentTime: aiClock(Date.now()) }, history, env);
+    stage = 'history';
     history.push({ role: 'user', content: text }, { role: 'assistant', content: JSON.stringify(plan).slice(0, 2000) });
     await aiStatement(env, `INSERT INTO ai_history(actor_id,chat_id,messages,updated_at) VALUES(?,?,?,?)
       ON CONFLICT(actor_id,chat_id) DO UPDATE SET messages=excluded.messages,updated_at=excluded.updated_at`, actorId, String(chatId), JSON.stringify(history.slice(-6)), Date.now()).run();
@@ -136,6 +140,7 @@ export async function handleAiUpdate(update, env, services) {
       else await services.send(chatId, 'Нет подходящей предстоящей открытой игры. Сначала создай её в приложении или попроси меня забронировать.', extra);
       return true;
     }
+    stage = 'search';
     const options = await services.search(actorId, plan);
     if (!options.length) { await services.send(chatId, 'На это время подходящих свободных площадок нет. Попробуй другой промежуток, день или вид спорта.', extra); return true; }
     const exact = plan.intent === 'book' && /заброниру|запиши|резервиру/i.test(text) && !/(?:не|без)\s+(?:брони|запис|резерв)/i.test(text)
@@ -146,6 +151,7 @@ export async function handleAiUpdate(update, env, services) {
       await services.send(chatId, `Забронировано: ${options[0].venueName} · ${booked.date} · ${aiMinute(booked.startMinute)}–${aiMinute(booked.endMinute)} (МСК).`, { ...extra, reply_markup: { inline_keyboard: [[{ text: 'Открыть игру', url: `${aiAppLink}=game_${booked.id}` }]] } });
     } else await aiOffer(env, services, actorId, chatId, options, 'Подобрал свободные варианты. Нажми на подходящий — забронирую от твоего имени.', extra);
   } catch (error) {
+    console.warn('Assistant request failed', stage, error?.name, stage === 'model' ? String(error?.message ?? '').slice(0, 180) : '');
     await services.send(chatId, error?.status ? error.message : 'Не удалось обработать запрос. Попробуй ещё раз или открой приложение.', extra);
   }
   return true;
