@@ -53,14 +53,6 @@
       <div class="layout">
         <div class="map-column" data-sheet-background>
           <div class="map-card">
-            <div class="map-toolbar">
-              <div class="map-kicker">КАМПУС ЛЕТОВО</div>
-              <div class="map-zoom-controls" role="group" aria-label="Масштаб карты">
-                <button type="button" class="plain map-overview" data-action="map-overview">Весь кампус</button>
-                <button type="button" class="plain" data-action="map-zoom-out" aria-label="Уменьшить карту"><span class="icon" aria-hidden="true">remove</span></button>
-                <button type="button" class="plain" data-action="map-zoom-in" aria-label="Увеличить карту"><span class="icon" aria-hidden="true">add</span></button>
-              </div>
-            </div>
             <div class="map-viewport" id="map-viewport" tabindex="0" role="region" aria-label="Схема кампуса. Карту можно сдвигать одним пальцем и масштабировать двумя">
               <div class="map-pan" id="map-pan">
                 <canvas id="campus" width="2560" height="1344" aria-label="Схема кампуса с площадками по разметке" role="img"></canvas>
@@ -68,7 +60,6 @@
                 <div id="pins" class="pins" aria-label="Площадки на карте"></div>
               </div>
             </div>
-            <div class="map-footer"><span>Два пальца — масштаб · один — сдвиг</span></div>
           </div>
         </div>
         <button type="button" class="drawer-backdrop" data-action="close-schedule" tabindex="-1" aria-label="Закрыть расписание"></button>

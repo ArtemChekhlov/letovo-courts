@@ -809,8 +809,6 @@ function setMapWidth(width) {
   viewport.style.maxHeight = `${width * 672 / 1280}px`;
   map.classList.toggle('is-overview', width < 720);
   viewport.classList.toggle('is-overview', width <= viewport.clientWidth);
-  document.querySelector('[data-action="map-zoom-out"]').disabled = width <= viewport.clientWidth;
-  document.querySelector('[data-action="map-zoom-in"]').disabled = width >= 1600;
 }
 
 function zoomMap(change, anchor = null) {
@@ -842,8 +840,6 @@ function resizeMap() {
   }
   viewport.style.maxHeight = `${map.offsetHeight}px`;
   map.classList.toggle('is-overview', map.offsetWidth < 720);
-  document.querySelector('[data-action="map-zoom-out"]').disabled = map.offsetWidth <= viewport.clientWidth;
-  document.querySelector('[data-action="map-zoom-in"]').disabled = map.offsetWidth >= 1600;
 }
 
 function closeSchedule(restore = true) {
@@ -1494,9 +1490,6 @@ document.addEventListener('click', (event) => {
       void act('settings', { showSportsProgress: state.profile.showSportsProgress === false }, 'Видимость прогресса обновлена');
       break;
     case 'achievements': showAchievements(); break;
-    case 'map-overview': zoomMap(0); break;
-    case 'map-zoom-out': zoomMap(-180); break;
-    case 'map-zoom-in': zoomMap(180); break;
     case 'day-before': chooseDate(moveDate(date, -1)); break;
     case 'day-after': chooseDate(moveDate(date, 1)); break;
     case 'close-schedule': closeSchedule(); break;

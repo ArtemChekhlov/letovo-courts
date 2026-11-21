@@ -62,12 +62,6 @@ h1 span{color:var(--lime)}
 .layout{display:grid;grid-template-columns:minmax(0,2.27fr) minmax(348px,1fr);gap:18px;align-items:stretch}
 .map-column{min-width:0;display:flex;flex-direction:column;gap:10px}
 .map-card{position:relative;isolation:isolate;border-radius:20px;overflow:hidden;border:1px solid #c9ea9c3b;background:#dce9cc;min-width:0}
-.map-toolbar{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 10px;background:#e7eedc;color:#234332;border-bottom:1px solid #c1cfb5}
-.map-kicker{font-size:12px;font-weight:850;letter-spacing:.06em}
-.map-zoom-controls{display:flex;align-items:center;gap:4px}
-.map-zoom-controls button{display:grid;place-items:center;min-width:44px;min-height:44px;border:1px solid #b9c9ae;border-radius:9px;background:#f5f7ed;color:#284831}
-.map-zoom-controls button:disabled{opacity:.4}
-.map-zoom-controls .map-overview{display:block;padding:8px;font-size:14px;font-weight:750}
 .map-viewport{width:100%;height:clamp(320px,32vw,470px);overflow:auto;overscroll-behavior:contain;cursor:grab;scrollbar-width:thin;scrollbar-color:#91ad84 #dce9cc;touch-action:none}
 .map-viewport.is-overview{height:auto;aspect-ratio:1280/672}
 .map-viewport:focus-visible{outline-offset:-3px;outline-color:#285c39}
@@ -75,7 +69,6 @@ h1 span{color:var(--lime)}
 .map-pan{position:relative;width:max(100%,var(--map-width,860px));aspect-ratio:1280/672;flex:none}
 #campus{position:absolute;inset:0;display:block;width:100%;height:100%;pointer-events:none}
 .pins{position:absolute;inset:0}
-.map-footer{display:flex;justify-content:center;padding:7px 10px;background:#e7eedc;color:#34533d;font-size:12px;line-height:1.4;font-weight:650}
 .map-landmark{position:absolute;transform:translate(-50%,-50%);color:#304b39;font:650 14px/1.2 var(--font);text-shadow:0 1px 3px #f7fff3,0 -1px 3px #f7fff3;pointer-events:none;white-space:nowrap}
 .map-landmark.main-building{left:51.5%;top:51%}
 .pin{position:absolute;transform:translate(-50%,-50%);display:grid;place-items:center;width:44px;height:44px;color:#1c3225;background:transparent;border:0;padding:0;border-radius:50%;z-index:1;touch-action:manipulation}
