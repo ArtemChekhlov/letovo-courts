@@ -53,14 +53,11 @@
       <div class="layout">
         <div class="map-column" data-sheet-background>
           <div class="map-card">
-            <div class="map-viewport" id="map-viewport" tabindex="0" role="region" aria-label="Схема кампуса. Карту можно сдвигать одним пальцем и масштабировать двумя">
+            <div class="map-viewport" id="map-viewport" tabindex="0" role="region" aria-label="Спутниковая карта кампуса. Карту можно сдвигать одним пальцем и масштабировать двумя">
               <div class="map-pan" id="map-pan">
-                <canvas id="map-surroundings" aria-hidden="true"></canvas>
-                <div class="campus-content" id="campus-content">
-                <canvas id="campus" width="2560" height="1344" aria-label="Схема кампуса с площадками по разметке" role="img"></canvas>
+                <img id="campus" src="/maps/letovo-satellite.jpg" alt="Спутниковая карта школы Летово и окрестностей" width="1492" height="1054" draggable="false" decoding="async">
                 <div class="map-landmark main-building" aria-hidden="true">Главный корпус</div>
                 <div id="pins" class="pins" aria-label="Площадки на карте"></div>
-                </div>
               </div>
             </div>
           </div>

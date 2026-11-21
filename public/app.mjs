@@ -1,4 +1,4 @@
-import { drawCampus, drawCampusSurroundings, pins } from './campus.mjs';
+import { MAP_CENTER, MAP_WORLD_SCALE, SATELLITE_HEIGHT, SATELLITE_WIDTH, pins } from './campus.mjs';
 import { demoBooking, demoPlayerProfile, demoRequest, demoWatch } from './demo.mjs';
 import { ACHIEVEMENTS, BOOKING_EXTENSION_MINUTES, CLOSE_MINUTE, GAME_FORMATS, MAX_ACTIVE_BOOKINGS, MAX_VENUE_WATCHES, MINUTE_MS, OPEN_MINUTE, SKILL_LEVELS, SPORTS, TEAMS, TIME_ZONE, VENUES, bookingDurationLimit, bookingPreferences, findWatchWindow, gameFormatName, isDateKey, moveDate, skillLevelName, sportsSkills, timeAt, today } from './domain.mjs';
 import { mountGameSearch } from './search.mjs';
@@ -791,8 +791,8 @@ function revealVenue(id) {
   const point = pins[id];
   const viewport = $('map-viewport');
   const map = $('map-pan');
-  const x = (0.25 + point.x / 2) * map.offsetWidth;
-  const y = (0.25 + point.y / 2) * map.offsetHeight;
+  const x = point.x * map.offsetWidth;
+  const y = point.y * map.offsetHeight;
   const margin = 80;
   if (x < viewport.scrollLeft + margin || x > viewport.scrollLeft + viewport.clientWidth - margin
     || y < viewport.scrollTop + margin || y > viewport.scrollTop + viewport.clientHeight - margin) {
@@ -808,9 +808,9 @@ function setMapWidth(width) {
   const map = $('map-pan');
   const viewport = $('map-viewport');
   map.style.setProperty('--map-width', `${width}px`);
-  viewport.style.maxHeight = `${width / 2 * 672 / 1280}px`;
-  map.classList.toggle('is-overview', width / 2 < 720);
-  viewport.classList.toggle('is-overview', width / 2 <= viewport.clientWidth + 1);
+  viewport.style.maxHeight = `${width / MAP_WORLD_SCALE * 672 / 1280}px`;
+  map.classList.toggle('is-overview', width / MAP_WORLD_SCALE < 720);
+  viewport.classList.toggle('is-overview', width / MAP_WORLD_SCALE <= viewport.clientWidth + 1);
 }
 
 function zoomMap(change, anchor = null) {
@@ -818,7 +818,7 @@ function zoomMap(change, anchor = null) {
   const viewport = $('map-viewport');
   const oldWidth = map.offsetWidth;
   const oldHeight = map.offsetHeight;
-  const width = clampMapWidth(change === 0 ? viewport.clientWidth * 2 : oldWidth + change, viewport.clientWidth * 2, 3200);
+  const width = clampMapWidth(change === 0 ? viewport.clientWidth * MAP_WORLD_SCALE : oldWidth + change, viewport.clientWidth * MAP_WORLD_SCALE, 1600 * MAP_WORLD_SCALE);
   const frame = zoomAround({
     oldWidth,
     oldHeight,
@@ -829,7 +829,7 @@ function zoomMap(change, anchor = null) {
     anchorY: anchor?.y ?? viewport.clientHeight / 2,
   });
   setMapWidth(width);
-  viewport.scrollTo({ left: change === 0 ? width / 4 : frame.left, top: change === 0 ? width * 672 / 1280 / 4 : frame.top, behavior: 'instant' });
+  viewport.scrollTo({ left: change === 0 ? width * MAP_CENTER.x - viewport.clientWidth / 2 : frame.left, top: change === 0 ? width * SATELLITE_HEIGHT / SATELLITE_WIDTH * MAP_CENTER.y - viewport.clientHeight / 2 : frame.top, behavior: 'instant' });
 }
 
 function resizeMap() {
@@ -840,8 +840,8 @@ function resizeMap() {
     zoomMap(0);
     return;
   }
-  viewport.style.maxHeight = `${map.offsetHeight / 2}px`;
-  map.classList.toggle('is-overview', map.offsetWidth / 2 < 720);
+  viewport.style.maxHeight = `${map.offsetWidth / MAP_WORLD_SCALE * 672 / 1280}px`;
+  map.classList.toggle('is-overview', map.offsetWidth / MAP_WORLD_SCALE < 720);
 }
 
 function closeSchedule(restore = true) {
@@ -1673,8 +1673,6 @@ document.addEventListener('visibilitychange', () => {
   void loadDay();
 });
 
-drawCampus($('campus'));
-drawCampusSurroundings($('map-surroundings'));
 $('pins').innerHTML = VENUES.map((place) => {
   const point = pins[place.id];
   return `<button type="button" class="pin" data-venue="${place.id}" style="left:${point.x * 100}%;top:${point.y * 100}%;--court-color:${place.color}" aria-label="${esc(place.name)}">
@@ -1683,9 +1681,9 @@ $('pins').innerHTML = VENUES.map((place) => {
 $('venue-count').textContent = `${VENUES.length} ${plural(VENUES.length, ['площадка', 'площадки', 'площадок'])}`;
 $('mode').hidden = !isDemo;
 const mapViewport = $('map-viewport');
-setMapWidth(Math.max(mapViewport.clientWidth, 860) * 2);
-mapViewport.scrollTo({ left: ($('map-pan').offsetWidth - mapViewport.clientWidth) / 2, top: ($('map-pan').offsetHeight - mapViewport.clientHeight) / 2, behavior: 'instant' });
-mountMapGestures(mapViewport, { map: $('map-pan'), setWidth: setMapWidth, minWidthScale: 2, maxWidth: 3200 });
+setMapWidth(Math.max(mapViewport.clientWidth, 860) * MAP_WORLD_SCALE);
+mapViewport.scrollTo({ left: $('map-pan').offsetWidth * MAP_CENTER.x - mapViewport.clientWidth / 2, top: $('map-pan').offsetHeight * MAP_CENTER.y - mapViewport.clientHeight / 2, behavior: 'instant' });
+mountMapGestures(mapViewport, { map: $('map-pan'), setWidth: setMapWidth, minWidthScale: MAP_WORLD_SCALE, maxWidth: 1600 * MAP_WORLD_SCALE });
 new ResizeObserver(resizeMap).observe(mapViewport);
 const gameSearch = mountGameSearch($('game-search'), {
   getSnapshot: () => ({ date, stateDate, state, hasError: !$('error-bar').hidden }),
