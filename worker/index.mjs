@@ -74,8 +74,10 @@ function serveAsset(pathname, assets, method) {
   const path = pathname === '/' ? '/index.html' : pathname;
   const asset = Object.hasOwn(assets, path) ? assets[path] : null;
   if (asset == null) return new Response('Страница не найдена', { status: 404 });
-  const type = types[path.slice(path.lastIndexOf('.'))];
-  return new Response(method === 'HEAD' ? null : asset, {
+  const binary = typeof asset === 'object' && typeof asset.base64 === 'string';
+  const type = binary ? asset.type : types[path.slice(path.lastIndexOf('.'))];
+  const body = binary ? Uint8Array.from(atob(asset.base64), c => c.charCodeAt(0)) : asset;
+  return new Response(method === 'HEAD' ? null : body, {
     headers: {
       'Content-Type': type ?? 'application/octet-stream',
       'Cache-Control': 'no-cache',

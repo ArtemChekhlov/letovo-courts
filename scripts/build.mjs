@@ -9,6 +9,7 @@ await copyFile(new URL('.openai/hosting.json', root), new URL('.openai/hosting.j
 
 const assetFiles = (await readdir(new URL('public/', root))).filter((name) => /\.(html|css|mjs)$/.test(name)).sort();
 const files = await Promise.all(assetFiles.map(async (name) => [`/${name}`, await read(`public/${name}`)]));
+files.push(['/brand/letovofit-avatar.png', { base64: (await readFile(new URL('public/brand/letovofit-avatar.png', root))).toString('base64'), type: 'image/png' }]);
 const domain = await read('public/domain.mjs');
 const api = await read('worker/api.mjs');
 const entry = await read('worker/index.mjs');
