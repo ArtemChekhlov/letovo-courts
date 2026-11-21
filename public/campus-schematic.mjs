@@ -313,7 +313,7 @@ function drawOuterDetails(ctx) {
   ctx.restore();
 }
 
-export function drawSchematicCampus(canvas) {
+function drawSchematicFallback(canvas) {
   canvas.width = 832 * 2;
   canvas.height = 588 * 2;
   const ctx = canvas.getContext('2d');
@@ -346,3 +346,34 @@ export function drawSchematicCampus(canvas) {
   drawOuterDetails(ctx);
 }
 
+
+let generatedSchematicPhoto;
+function loadGeneratedSchematic() {
+  if (!generatedSchematicPhoto) generatedSchematicPhoto = new Promise((resolve, reject) => {
+    const photo = new Image();
+    photo.onload = () => resolve(photo);
+    photo.onerror = () => reject(new Error('Illustrated map unavailable'));
+    photo.src = new URL('./maps/letovo-schematic-generated.jpg', import.meta.url).href;
+  });
+  return generatedSchematicPhoto;
+}
+
+export async function drawSchematicCampus(canvas) {
+  try {
+    const photo = await loadGeneratedSchematic();
+    canvas.width = 3328;
+    canvas.height = 2352;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(photo, 0, 0, canvas.width, canvas.height);
+    canvas.dataset.ready = 'true';
+    canvas.dataset.quality = 'generated';
+  } catch {
+    // The procedural version remains available only as an offline/error fallback.
+    drawSchematicFallback(canvas);
+    canvas.dataset.ready = 'true';
+    canvas.dataset.quality = 'fallback';
+  }
+}
