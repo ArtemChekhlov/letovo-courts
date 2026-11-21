@@ -3,6 +3,7 @@ import { demoBooking, demoPlayerProfile, demoRequest, demoWatch } from './demo.m
 import { ACHIEVEMENTS, BOOKING_EXTENSION_MINUTES, CLOSE_MINUTE, MAX_ACTIVE_BOOKINGS, MAX_VENUE_WATCHES, MINUTE_MS, OPEN_MINUTE, TEAMS, TIME_ZONE, VENUES, bookingDurationLimit, bookingPreferences, findWatchWindow, isDateKey, moveDate, timeAt, today } from './domain.mjs';
 import { mountGameSearch } from './search.mjs';
 import { drawProgressWheel } from './progress-wheel.mjs';
+import { clampMapWidth, mountMapGestures, zoomAround } from './map-gestures.mjs';
 import { pendingNotifications } from './notifications.mjs';
 
 const telegram = window.Telegram?.WebApp;
@@ -502,10 +503,12 @@ function renderSettings() {
   if (!profile) return;
   const hasTeam = Boolean(teamFor(profile.team));
   const choices = TEAMS.map((team) => `<button type="button" data-action="team" data-id="${team.id}" aria-pressed="${profile.team === team.id}"><i style="--color:${team.color}"></i>${team.name}</button>`);
-  const remindersAvailable = isDemo || state.remindersAvailable;
-  const remindersHint = isDemo
-    ? 'Демо. Сообщения не отправляются.'
-    : remindersAvailable ? 'Бот напомнит за 30 минут, попросит подтвердить участие и сообщит организатору, если состав не собран.' : 'Бот пока не отправляет напоминания.';
+  const notificationMode = profile.notificationMode ?? (profile.reminders ? 'all' : 'none');
+  const notificationModes = [
+    ['all', 'Всё', 'Заявки, ответы, напоминания, изменения игр и приглашения на повторные игры.'],
+    ['important', 'Только важное', 'Заявки, ответы, напоминания и изменения твоих игр. Без приглашений.'],
+    ['none', 'Ничего', 'Бот не присылает рассылку. Уведомления в приложении остаются.'],
+  ];
   $('settings-content').innerHTML = `<section class="panel">
     <h2>Профиль</h2>
     <div class="row">
@@ -517,8 +520,9 @@ function renderSettings() {
     <p class="hint">Укажи свою команду. Её название и цвет рамки будут видны в профиле и открытых играх.</p>
     <div class="team-options">${choices.join('')}<button type="button" data-action="team" data-id="" aria-pressed="${!hasTeam}">Без команды</button></div>
   </section><section class="panel">
-    <div class="row"><div><h2>Напоминания в Telegram</h2><p class="hint" id="reminders-hint">${remindersHint}</p></div>
-    <button class="toggle" type="button" role="switch" aria-label="Напоминания в Telegram" aria-describedby="reminders-hint" aria-checked="${remindersAvailable && Boolean(profile.reminders)}" data-action="reminders" ${remindersAvailable ? '' : 'disabled'}></button></div>
+    <h2 id="notification-mode-title">Рассылка в Telegram</h2>
+    <div class="notification-modes" role="group" aria-labelledby="notification-mode-title">${notificationModes.map(([id, title, hint]) => `<button class="notification-mode" type="button" data-action="notification-mode" data-id="${id}" aria-pressed="${notificationMode === id}"><span class="notification-radio" aria-hidden="true"></span><span><strong>${title}</strong><small>${hint}</small></span></button>`).join('')}</div>
+    ${isDemo ? '<p class="hint">Демо. Сообщения не отправляются.</p>' : '<p class="hint">Бот отвечает на твои сообщения при любом режиме. Настройка относится к рассылке.</p>'}
   </section>
   ${isDemo ? '<a class="action telegram-launch" href="https://t.me/LetovoSportBot?startapp">Открыть в Telegram</a>' : ''}`;
   if (state.sportsProgress) drawProgressWheel($('sports-wheel-summary'), state.sportsProgress);
@@ -771,24 +775,34 @@ function revealVenue(id) {
   }
 }
 
-function zoomMap(change) {
+function setMapWidth(width) {
+  const map = $('map-pan');
+  const viewport = $('map-viewport');
+  map.style.setProperty('--map-width', `${width}px`);
+  viewport.style.maxHeight = `${width * 672 / 1280}px`;
+  map.classList.toggle('is-overview', width < 720);
+  viewport.classList.toggle('is-overview', width <= viewport.clientWidth);
+  document.querySelector('[data-action="map-zoom-out"]').disabled = width <= viewport.clientWidth;
+  document.querySelector('[data-action="map-zoom-in"]').disabled = width >= 1600;
+}
+
+function zoomMap(change, anchor = null) {
   const map = $('map-pan');
   const viewport = $('map-viewport');
   const oldWidth = map.offsetWidth;
   const oldHeight = map.offsetHeight;
-  const centerX = (viewport.scrollLeft + viewport.clientWidth / 2) / oldWidth;
-  const centerY = (viewport.scrollTop + viewport.clientHeight / 2) / oldHeight;
-  const width = change === 0 ? viewport.clientWidth : Math.max(viewport.clientWidth, Math.min(1600, oldWidth + change));
-  map.style.setProperty('--map-width', `${width}px`);
-  map.classList.toggle('is-overview', width < 720);
-  viewport.classList.toggle('is-overview', width <= viewport.clientWidth);
-  viewport.scrollTo({
-    left: centerX * map.offsetWidth - viewport.clientWidth / 2,
-    top: centerY * map.offsetHeight - viewport.clientHeight / 2,
-    behavior: 'instant',
+  const width = clampMapWidth(change === 0 ? viewport.clientWidth : oldWidth + change, viewport.clientWidth);
+  const frame = zoomAround({
+    oldWidth,
+    oldHeight,
+    newWidth: width,
+    scrollLeft: viewport.scrollLeft,
+    scrollTop: viewport.scrollTop,
+    anchorX: anchor?.x ?? viewport.clientWidth / 2,
+    anchorY: anchor?.y ?? viewport.clientHeight / 2,
   });
-  document.querySelector('[data-action="map-zoom-out"]').disabled = width <= viewport.clientWidth;
-  document.querySelector('[data-action="map-zoom-in"]').disabled = width >= 1600;
+  setMapWidth(width);
+  viewport.scrollTo({ left: frame.left, top: frame.top, behavior: 'instant' });
 }
 
 function resizeMap() {
@@ -799,6 +813,7 @@ function resizeMap() {
     zoomMap(0);
     return;
   }
+  viewport.style.maxHeight = `${map.offsetHeight}px`;
   map.classList.toggle('is-overview', map.offsetWidth < 720);
   document.querySelector('[data-action="map-zoom-out"]').disabled = map.offsetWidth <= viewport.clientWidth;
   document.querySelector('[data-action="map-zoom-in"]').disabled = map.offsetWidth >= 1600;
@@ -907,6 +922,7 @@ function showBookingEditor(draft, free) {
   const venueLine = repeat ? esc(place.name) : `${esc(place.name)} · ${longDate.format(toDate(date))}`;
   openDialog(`${dialogHead(repeat ? 'Повторить игру' : 'Забронировать площадку')}
     <p class="dialog-p">${venueLine}</p>
+    ${repeat ? '<p class="dialog-p">Участники исходной игры получат приглашение от бота, если у них включена рассылка «Всё». Места автоматически не занимаются.</p>' : ''}
     <form id="booking-time-form" class="booking-time-form" novalidate>
       ${repeat ? `<label class="booking-date-field">Новая дата<input name="date" type="date" min="${current}" max="${moveDate(current, 14)}" value="${date}" required></label>` : ''}
       <div class="time-fields">
@@ -936,7 +952,7 @@ function showBookingEditor(draft, free) {
       <p id="dialog-error" class="dialog-error" role="alert" hidden></p>
       <button type="submit" class="action booking-submit">${icon('check')} Забронировать</button>
     </form>`,
-  { venueId, date, visibility, repeat, bookingForm: true });
+  { venueId, date, visibility, repeat, sourceBookingId: repeat ? draft.id : undefined, bookingForm: true });
 }
 
 function refreshBookingSummary() {
@@ -1108,7 +1124,7 @@ function submitBooking(form) {
     showDialogError('В это время у тебя уже есть другая игра.');
     return;
   }
-  void act('book', { venueId, startMinute, endMinute, maxParticipants, minParticipants, audience, visibility }, 'Площадка забронирована', targetDate);
+  void act('book', { venueId, startMinute, endMinute, maxParticipants, minParticipants, audience, visibility, ...(repeat ? { sourceBookingId: dialogState.sourceBookingId } : {}) }, 'Площадка забронирована', targetDate);
 }
 
 async function showNextGame(id, control) {
@@ -1332,14 +1348,12 @@ function chooseDate(next) {
   void loadDay(true);
 }
 
-function askForReminders() {
-  const active = Boolean(state.profile?.reminders);
-  if (!active && requiresProfile()) { showProfileForm(); return; }
-  if (isDemo || active) {
-    void act('settings', { reminders: !active }, active ? 'Напоминания выключены' : 'Напоминания включены в демо');
-    return;
-  }
-  allowBot(() => void act('settings', { reminders: true }, 'Напоминания включены'));
+function askNotificationMode(mode) {
+  if (!['all', 'important', 'none'].includes(mode) || pending) return;
+  if (mode !== 'none' && requiresProfile()) { showProfileForm(); return; }
+  const save = () => void act('settings', { notificationMode: mode }, 'Режим рассылки сохранён');
+  if (isDemo || mode === 'none') save();
+  else allowBot(save);
 }
 
 function allowBot(onAllowed) {
@@ -1476,7 +1490,7 @@ document.addEventListener('click', (event) => {
         message('Бот сможет присылать предложения из листа ожидания');
       });
       break;
-    case 'reminders': askForReminders(); break;
+    case 'notification-mode': askNotificationMode(id); break;
     case 'streak': showStreak(); break;
     case 'streak-mine': {
       appDialog.close();
@@ -1602,25 +1616,7 @@ $('pins').innerHTML = VENUES.map((place) => {
 $('venue-count').textContent = `${VENUES.length} ${plural(VENUES.length, ['площадка', 'площадки', 'площадок'])}`;
 $('mode').hidden = !isDemo;
 const mapViewport = $('map-viewport');
-let mapDrag = null;
-mapViewport.addEventListener('pointerdown', (event) => {
-  if (event.pointerType !== 'mouse' || event.button !== 0 || event.target.closest('button')) return;
-  mapDrag = { x: event.clientX, y: event.clientY, left: mapViewport.scrollLeft, top: mapViewport.scrollTop };
-  mapViewport.setPointerCapture(event.pointerId);
-  mapViewport.classList.add('is-dragging');
-});
-mapViewport.addEventListener('pointermove', (event) => {
-  if (!mapDrag) return;
-  mapViewport.scrollLeft = mapDrag.left + mapDrag.x - event.clientX;
-  mapViewport.scrollTop = mapDrag.top + mapDrag.y - event.clientY;
-});
-function stopMapDrag() {
-  mapDrag = null;
-  mapViewport.classList.remove('is-dragging');
-}
-mapViewport.addEventListener('pointerup', stopMapDrag);
-mapViewport.addEventListener('pointercancel', stopMapDrag);
-mapViewport.addEventListener('lostpointercapture', stopMapDrag);
+mountMapGestures(mapViewport, { map: $('map-pan'), setWidth: setMapWidth });
 new ResizeObserver(resizeMap).observe(mapViewport);
 const gameSearch = mountGameSearch($('game-search'), {
   getSnapshot: () => ({ date, stateDate, state, hasError: !$('error-bar').hidden }),

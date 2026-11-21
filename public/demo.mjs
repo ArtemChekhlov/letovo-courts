@@ -325,6 +325,7 @@ function readState(db, date, currentDate, now) {
   const week = weekStart(currentDate);
   const profile = {
     ...db.profile,
+    notificationMode: db.profile.notificationMode ?? (db.profile.reminders ? 'all' : 'none'),
     ...person(db, SELF),
     profileComplete: Boolean(db.profile.firstName && db.profile.lastName),
     streak: weeklyStreak(playedDates, currentDate),
@@ -407,6 +408,7 @@ function mutate(db, date, action, data, now) {
       if (!['all', 'friends'].includes(audience)) throw new Error('Выбери: для друзей или для всех.');
       if (!Number.isInteger(minParticipants) || minParticipants < 1 || minParticipants > maxParticipants) throw new Error('Минимум участников должен быть от 1 до указанного максимума.');
       if (endMinute - startMinute > bookingDurationLimit(venueId)) throw new Error(`Для этой площадки максимум ${bookingDurationLimit(venueId)} минут за бронь.`);
+      if (data.sourceBookingId != null && !db.bookings.some((booking) => booking.id === data.sourceBookingId && booking.hostId === SELF)) throw new Error('Повторить можно только свою игру.');
       const interval = { date, startMinute, endMinute };
       requireUpcoming(interval, now);
       if (db.bookings.some((booking) => booking.hostId === SELF && booking.venueId === venueId && booking.date === date
@@ -428,7 +430,8 @@ function mutate(db, date, action, data, now) {
         }
       }
       if (right - left > bookingDurationLimit(venueId)) throw new Error('Соседние брони с перерывом до 15 минут считаются вместе. Превышен лимит длительности.');
-      createBooking(db, venueId, date, startMinute, endMinute, visibility, SELF, maxParticipants, audience, minParticipants);
+      const created = createBooking(db, venueId, date, startMinute, endMinute, visibility, SELF, maxParticipants, audience, minParticipants);
+      if (data.sourceBookingId) created.sourceBookingId = data.sourceBookingId;
       db.profile.bookingPreferences = { duration: endMinute-startMinute, maxParticipants, minParticipants, audience, visibility };
       return;
     }
@@ -632,7 +635,9 @@ function mutate(db, date, action, data, now) {
       if (data.reminders !== undefined && typeof data.reminders !== 'boolean') throw new Error('Проверь настройку напоминаний.');
       if (data.showSportsProgress !== undefined && typeof data.showSportsProgress !== 'boolean') throw new Error('Проверь видимость прогресса.');
       if (data.team !== undefined) db.profile.team = data.team;
-      if (data.reminders !== undefined) db.profile.reminders = data.reminders;
+      if (data.notificationMode !== undefined && !['all', 'important', 'none'].includes(data.notificationMode)) throw new Error('Выбери режим рассылки.');
+      const mode = data.notificationMode ?? (data.reminders === undefined ? undefined : data.reminders ? 'all' : 'none');
+      if (mode !== undefined) { db.profile.notificationMode = mode; db.profile.reminders = mode !== 'none'; }
       if (data.showSportsProgress !== undefined) db.profile.showSportsProgress = data.showSportsProgress;
       return;
     }

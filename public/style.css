@@ -68,7 +68,7 @@ h1 span{color:var(--lime)}
 .map-zoom-controls button{display:grid;place-items:center;min-width:44px;min-height:44px;border:1px solid #b9c9ae;border-radius:9px;background:#f5f7ed;color:#284831}
 .map-zoom-controls button:disabled{opacity:.4}
 .map-zoom-controls .map-overview{display:block;padding:8px;font-size:14px;font-weight:750}
-.map-viewport{width:100%;height:clamp(320px,32vw,470px);overflow:auto;overscroll-behavior:contain;cursor:grab;scrollbar-width:thin;scrollbar-color:#91ad84 #dce9cc;touch-action:pan-x pan-y}
+.map-viewport{width:100%;height:clamp(320px,32vw,470px);overflow:auto;overscroll-behavior:contain;cursor:grab;scrollbar-width:thin;scrollbar-color:#91ad84 #dce9cc;touch-action:none}
 .map-viewport.is-overview{height:auto;aspect-ratio:1280/672}
 .map-viewport:focus-visible{outline-offset:-3px;outline-color:#285c39}
 .map-viewport.is-dragging{cursor:grabbing;user-select:none}
@@ -441,3 +441,11 @@ dialog::backdrop{background:#0c180fc2}
   .layout{align-items:start}
   .schedule-card{max-height:660px;min-height:0}
 }
+
+.notification-modes{display:grid;gap:8px}
+.notification-mode{display:flex;gap:12px;align-items:start;text-align:left;border:1px solid #ffffff25;border-radius:12px;padding:13px;color:#e6f0de;background:#1d2d23}
+.notification-mode[aria-pressed=true]{border-color:#d3f878;background:#30452c}
+.notification-mode strong{display:block;font-size:16px;line-height:1.4}
+.notification-mode small{display:block;font-size:14px;line-height:1.5;color:#c5d4bc;margin-top:4px}
+.notification-radio{width:20px;height:20px;border:2px solid #a6b69d;border-radius:50%;flex:none;margin-top:2px}
+.notification-mode[aria-pressed=true] .notification-radio{border:6px solid #d3f878;background:#243a27}

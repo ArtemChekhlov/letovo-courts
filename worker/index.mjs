@@ -1,4 +1,5 @@
-import { callTelegramBotApi, handleApi, respondAttendanceFromBot, reviewJoinFromBot, reviewWaitlistFromBot, runWaitlist, sendBotMessage, sendReminders } from './api.mjs';
+import { assistantServices, callTelegramBotApi, handleApi, respondAttendanceFromBot, reviewJoinFromBot, reviewWaitlistFromBot, runWaitlist, sendBotMessage, sendReminders } from './api.mjs';
+import { handleAiUpdate, runAiGroupSuggestions } from './assistant.mjs';
 
 const types = {
   '.html': 'text/html; charset=utf-8',
@@ -48,24 +49,18 @@ async function telegramWebhook(request, env, ctx) {
   const authorized = sameSecret(request.headers.get('X-Telegram-Bot-Api-Secret-Token'), env.TELEGRAM_WEBHOOK_SECRET);
   if (!authorized) return new Response(null, { status: 403 });
   const update = await request.json().catch(() => null);
-  if (update?.callback_query) return telegramBookingCallback(update.callback_query, env, ctx);
-  const message = update?.message;
-  if (message?.chat?.type !== 'private' || !/^\/start(?:@\w+)?(?:\s|$)/i.test(message.text ?? '')) {
-    return new Response(null, { status: 204 });
-  }
-  const url = env.MINI_APP_URL || new URL('/', request.url).href;
-  const response = await sendBotMessage(env, message.chat.id,
-    'Открой «На поле», чтобы забронировать площадку. Напоминания о своих играх можно включить в настройках.', {
-      reply_markup: { inline_keyboard: [[{ text: 'Открыть «На поле»', web_app: { url } }]] },
-    });
-  return new Response(null, { status: response.ok || response.error_code === 403 ? 204 : 502 });
+  if (update?.callback_query && !String(update.callback_query.data ?? '').startsWith('ai:')) return telegramBookingCallback(update.callback_query, env, ctx);
+  const job = handleAiUpdate(update, env, assistantServices(env)).catch((error) => console.warn('Assistant update failed', error?.name));
+  if (typeof ctx?.waitUntil === 'function') ctx.waitUntil(job);
+  else await job;
+  return new Response(null, { status: 204 });
 }
 
 async function runReminders(request, env) {
   if (request.method !== 'POST') return new Response(null, { status: 405, headers: { Allow: 'POST' } });
   const expected = env.REMINDER_TRIGGER_SECRET ? `Bearer ${env.REMINDER_TRIGGER_SECRET}` : null;
   if (!sameSecret(request.headers.get('Authorization'), expected)) return new Response(null, { status: 403 });
-  const [counts] = await Promise.all([sendReminders(env), runWaitlist(env)]);
+  const [counts] = await Promise.all([sendReminders(env), runWaitlist(env), runAiGroupSuggestions(env, assistantServices(env))]);
   return Response.json(counts);
 }
 
@@ -99,6 +94,7 @@ export function makeWorker(assets) {
     scheduled(event, env, ctx) {
       ctx.waitUntil(sendReminders(env, event.scheduledTime));
       ctx.waitUntil(runWaitlist(env));
+      ctx.waitUntil(runAiGroupSuggestions(env, assistantServices(env), event.scheduledTime));
     },
   };
 }
