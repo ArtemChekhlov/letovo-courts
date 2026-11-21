@@ -189,7 +189,7 @@ export async function handleAiUpdate(update, env, services) {
   }
   const actorId = String(message.from.id), chatId = message.chat.id;
   let stage = 'dispatch';
-  const deadline = Date.now() + 50_000;
+  const deadline = Date.now() + 65_000;
   const extra = { ...(message.message_thread_id ? { message_thread_id: message.message_thread_id } : {}) };
   try {
     if (group && await aiGroupCommand(message, text, env, services)) return true;
