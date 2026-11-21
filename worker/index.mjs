@@ -54,9 +54,9 @@ async function telegramWebhook(request, env, ctx) {
     return new Response(null,{status:204});
   }
   if (update?.callback_query && !String(update.callback_query.data ?? '').startsWith('ai:')) return telegramBookingCallback(update.callback_query, env, ctx);
-  const job = handleAiUpdate(update, env, assistantServices(env)).catch((error) => console.warn('Assistant update failed', error?.name));
-  if (typeof ctx?.waitUntil === 'function') ctx.waitUntil(job);
-  else await job;
+  // Keep the request alive while the planner works: waitUntil is capped at 30s.
+  // update_id is claimed before planning, so Telegram retries cannot repeat an action.
+  await handleAiUpdate(update, env, assistantServices(env)).catch((error) => console.warn('Assistant update failed', error?.name));
   return new Response(null, { status: 204 });
 }
 

@@ -43,7 +43,7 @@ globalThis.fetch=async(url,options={})=>{
  url=String(url);
  if(url==='https://llm.letovo.site/api/chat/completions'){
   assert.equal(options.redirect,'manual','Workers supports manual redirects, never error/follow with a bearer key');
-  modelCalls++;const payload=JSON.parse(options.body);assert.equal(payload.model,'deepseek-v4-flash');assert.equal(options.headers.Authorization,'Bearer fixture-school-key');
+  modelCalls++;const payload=JSON.parse(options.body);assert.equal(payload.model,'deepseek-v4-flash');assert.equal(payload.thinking?.type,'disabled');assert.ok(payload.max_tokens<=1200);assert.equal(options.headers.Authorization,'Bearer fixture-school-key');
   assert.ok(!JSON.stringify(payload.messages).includes('fixture_43'),'No other player identifiers in model context');
   return Response.json({choices:[{message:{content:typeof plan==='string'?plan:JSON.stringify(plan)},finish_reason:'stop'}]});
  }
@@ -112,5 +112,15 @@ const copy=sqlite.prepare('SELECT * FROM bookings WHERE source_booking_id=?').ge
 assert.ok(copy);assert.equal(copy.start_minute,600);assert.equal(copy.end_minute,660);assert.equal(copy.game_format,'competitive');assert.equal(copy.skill_level,'beginner');
 assert.equal(sqlite.prepare('SELECT count(*) n FROM join_requests WHERE booking_id=?').get(copy.id).n,0,'Old participants receive invitations, not automatic membership');
 assert.equal(sqlite.prepare('SELECT count(*) n FROM repeat_notices WHERE booking_id=?').get(copy.id).n,1);
+// Production provides waitUntil; the webhook must still retain its own AI work.
+const priorFetch=globalThis.fetch;let startModel,releaseModel;
+const modelStarted=new Promise(resolve=>{startModel=resolve;});
+const modelReleased=new Promise(resolve=>{releaseModel=resolve;});
+globalThis.fetch=async(url,options)=>{if(String(url)==='https://llm.letovo.site/api/chat/completions'){startModel();await modelReleased;}return priorFetch(url,options);};
+plan={intent:'chat',reply:'Повтор создаёт новую игру.'};
+let settled=false;const background=[];
+const pendingResponse=worker.fetch(new Request('https://fixture.invalid/api/telegram',{method:'POST',headers:{'content-type':'application/json','X-Telegram-Bot-Api-Secret-Token':env.TELEGRAM_WEBHOOK_SECRET},body:JSON.stringify({update_id:sequence++,message:message('Как устроен повтор игры?')})}),env,{waitUntil:job=>background.push(job)}).then(result=>{settled=true;return result;});
+await modelStarted;assert.equal(settled,false,'Do not detach the planner into a 30-second background task');
+releaseModel();assert.equal((await pendingResponse).status,204);assert.equal(background.length,0);globalThis.fetch=priorFetch;
 Date.now=realNow;
 console.log('Assistant workflow passed: move/repeat/leave/list through real planner/worker, voice, ambiguous model IDs, confirmation, stale/foreign callbacks, concurrent taps, preserved format and repeat invitations');

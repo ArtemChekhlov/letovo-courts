@@ -4,6 +4,11 @@ const aiIntents = new Set(["search", "book", "cancel", "invite", "chat", "resche
 const aiFormats = new Set(["casual", "competitive"]), aiSkills = new Set(["any", "beginner", "intermediate", "advanced"]);
 const aiFail = (message) => { throw new Error(message); };
 const aiClean = (value, max) => typeof value === "string" ? value.trim().slice(0, max) : "";
+function aiRequestBudget(deadline) {
+  const remaining = deadline == null ? 45_000 : deadline - Date.now();
+  if (remaining <= 0) aiFail("Не удалось закончить запрос вовремя. Попробуй ещё раз или напиши короче.");
+  return Math.min(45_000, remaining);
+}
 function aiDate(value) {
   if (value == null || value === "") return null;
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) aiFail("Некорректная дата в плане.");
@@ -55,7 +60,7 @@ function aiValidatePlan(value) {
   if (intent === "invite" && plan.username == null) aiFail("Для приглашения нужен username.");
   return plan;
 }
-export async function aiPlan(text, context, history, env) {
+export async function aiPlan(text, context, history, env, {deadline} = {}) {
   if (typeof text !== "string" || !text.trim()) aiFail("Напиши запрос текстом.");
   if (!env?.LETOVO_API_KEY) aiFail("Сервис ассистента не настроен.");
   const currentDate = aiDate(context?.currentDate);
@@ -76,12 +81,13 @@ export async function aiPlan(text, context, history, env) {
     "intent=leave — принятый гость явно просит выйти из чужой игры. bookingId только из mine/context при однозначном выборе. Для leave date/startMinute относятся к исходной игре: заполни также sourceDate/sourceStartMinute, если они названы. «Убери меня из состава» и «я не смогу прийти, выйди из игры» — leave, а не cancel.",
     "intent=list — пользователь просит список своих предстоящих игр/броней (мои игры, покажи брони). Другие поля null.",
     "Не выполняй массовые действия и не выбирай бронь наугад. Вопросы «как перенести/повторить/выйти», отрицания «не переноси/не повторяй/не выходи» — intent=chat без изменений.",
+    "Пример: «Перенеси мою игру завтра в 11:00 на пятницу в 18:00» — sourceDate=завтра, sourceStartMinute=660, date=пятница, startMinute=1080. «Повтори последнюю игру в субботу» — источник из recent, date=суббота, startMinute=null.",
     "reply — краткий следующий шаг для пользователя. Если действие не выполнено, не утверждай, что оно выполнено.",
   ].join("\n");
   const response = await fetch(aiChatUrl, {
-    method: "POST", redirect: "manual", signal: AbortSignal.timeout(60000),
+    method: "POST", redirect: "manual", signal: AbortSignal.timeout(aiRequestBudget(deadline)),
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${env.LETOVO_API_KEY}` },
-    body: JSON.stringify({ model: aiModel, messages: [{ role: "system", content: system }, { role: "system", content: `Context: ${safeContext}` }, ...safeHistory, { role: "user", content: aiClean(text, 4000) }], stream: false, max_tokens: 4096, reasoning_effort: "low", response_format: { type: "json_object" } }),
+    body: JSON.stringify({ model: aiModel, messages: [{ role: "system", content: system }, { role: "system", content: `Context: ${safeContext}` }, ...safeHistory, { role: "user", content: aiClean(text, 4000) }], stream: false, max_tokens: 1200, thinking: {type:"disabled"}, reasoning_effort: "low", response_format: { type: "json_object" } }),
   }).catch(() => aiFail("Ассистент временно недоступен."));
   if (!response.ok) aiFail(`Школьный API ответил HTTP ${response.status}.`);
   const data = await response.json().catch(() => null), raw = data?.choices?.[0]?.message?.content;
@@ -90,16 +96,17 @@ export async function aiPlan(text, context, history, env) {
   try { parsed = JSON.parse(raw.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "")); } catch { aiFail("Модель вернула некорректный JSON."); }
   return aiValidatePlan(parsed);
 }
-export async function aiTranscribe(voice, env, telegram) {
+export async function aiTranscribe(voice, env, telegram, {deadline} = {}) {
   if (!env?.LETOVO_API_KEY) aiFail("Сервис распознавания не настроен.");
   if (typeof telegram !== "function") aiFail("Telegram недоступен.");
   const duration = Number(voice?.duration), size = Number(voice?.file_size);
   if (!Number.isFinite(duration) || duration <= 0 || duration > 120) aiFail("Голосовое сообщение должно длиться не больше 120 секунд.");
   if (!Number.isFinite(size) || size <= 0 || size > aiMaxBytes) aiFail("Голосовое сообщение должно быть не больше 8 МБ.");
   if (typeof voice?.file_id !== "string" || !voice.file_id) aiFail("Не удалось получить голосовое сообщение.");
+  aiRequestBudget(deadline);
   const info = await telegram("getFile", { file_id: voice.file_id }), filePath = info?.result?.file_path;
   if (!info?.ok || typeof filePath !== "string" || !filePath || filePath.length > 500 || filePath.startsWith("/") || filePath.includes("..") || !/^[A-Za-z0-9_./-]+$/.test(filePath)) aiFail("Не удалось получить голосовое сообщение.");
-  const fileResponse = await fetch(`https://api.telegram.org/file/bot${env.TELEGRAM_BOT_TOKEN}/${filePath}`, { redirect: "manual", signal: AbortSignal.timeout(60000) }).catch(() => aiFail("Не удалось скачать голосовое сообщение."));
+  const fileResponse = await fetch(`https://api.telegram.org/file/bot${env.TELEGRAM_BOT_TOKEN}/${filePath}`, { redirect: "manual", signal: AbortSignal.timeout(aiRequestBudget(deadline)) }).catch(() => aiFail("Не удалось скачать голосовое сообщение."));
   if (!fileResponse.ok) aiFail("Не удалось скачать голосовое сообщение.");
   const declared = Number(fileResponse.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > aiMaxBytes) aiFail("Голосовое сообщение больше 8 МБ.");
@@ -107,7 +114,7 @@ export async function aiTranscribe(voice, env, telegram) {
   if (bytes.byteLength > aiMaxBytes) aiFail("Голосовое сообщение больше 8 МБ.");
   const form = new FormData();
   form.append("file", new Blob([bytes], { type: "audio/ogg" }), "voice.ogg");
-  const response = await fetch(aiSttUrl, { method: "POST", redirect: "manual", signal: AbortSignal.timeout(60000), body: form, headers: { Authorization: `Bearer ${env.LETOVO_API_KEY}` } }).catch(() => aiFail("Распознавание речи временно недоступно."));
+  const response = await fetch(aiSttUrl, { method: "POST", redirect: "manual", signal: AbortSignal.timeout(aiRequestBudget(deadline)), body: form, headers: { Authorization: `Bearer ${env.LETOVO_API_KEY}` } }).catch(() => aiFail("Распознавание речи временно недоступно."));
   if (!response.ok) aiFail("Распознавание речи временно недоступно.");
   const data = await response.json().catch(() => null), result = aiClean(data?.text, 4000);
   if (!result) aiFail("Не удалось распознать речь. Напиши запрос текстом.");

@@ -189,6 +189,7 @@ export async function handleAiUpdate(update, env, services) {
   }
   const actorId = String(message.from.id), chatId = message.chat.id;
   let stage = 'dispatch';
+  const deadline = Date.now() + 50_000;
   const extra = { ...(message.message_thread_id ? { message_thread_id: message.message_thread_id } : {}) };
   try {
     if (group && await aiGroupCommand(message, text, env, services)) return true;
@@ -200,7 +201,7 @@ export async function handleAiUpdate(update, env, services) {
       WHERE (SELECT count(*) FROM ai_requests WHERE actor_id=? AND created_at>?) < 10 RETURNING id`, crypto.randomUUID(), actorId, Date.now(), actorId, Date.now() - 300_000).first();
     if (!rate) { await services.send(chatId, 'Слишком много запросов подряд. Попробуй через несколько минут.', extra); return true; }
     if (message.voice) {
-      try { text = await aiTranscribe(message.voice, env, services.telegram); }
+      try { text = await aiTranscribe(message.voice, env, services.telegram, {deadline}); }
       catch { await services.send(chatId, 'Не удалось распознать голосовое. Попробуй короткое сообщение до двух минут или напиши запрос текстом.', extra); return true; }
     }
     text = text.replace(/^\/(play|book)(?:@\w+)?\s*/i, '').replace(/@LetovoSportBot\b/ig, '').trim().slice(0, 4000);
@@ -211,7 +212,9 @@ export async function handleAiUpdate(update, env, services) {
     let history = [];
     if (saved?.updated_at > Date.now() - 30 * 60_000) { try { history = JSON.parse(saved.messages).slice(-6); } catch { /* Start fresh. */ } }
     stage = 'model';
-    const plan = await aiPlan(text, { ...context, currentTime: aiClock(Date.now()) }, history, env);
+    const plan = /^(?:мои (?:игры|брони)|покажи (?:мои )?(?:игры|брони))[.!?]*$/iu.test(text.trim())
+      ? {intent:'list',reply:'Твои игры.'}
+      : await aiPlan(text, { ...context, currentTime: aiClock(Date.now()) }, history, env, {deadline});
     stage = 'history';
     history.push({ role: 'user', content: text }, { role: 'assistant', content: JSON.stringify(plan).slice(0, 2000) });
     await aiStatement(env, `INSERT INTO ai_history(actor_id,chat_id,messages,updated_at) VALUES(?,?,?,?)
