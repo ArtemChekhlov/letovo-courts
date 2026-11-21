@@ -1,6 +1,6 @@
 import { aiPlan, aiTranscribe } from './assistant-llm.mjs';
 
-const aiAppLink = 'https://t.me/LetovoFit?startapp';
+const aiAppLink = 'https://t.me/LetovoFitBot?startapp';
 const aiStatement = (env, sql, ...values) => env.DB.prepare(sql).bind(...values);
 const aiMinute = (minute) => `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
 const aiDay = (now) => {
@@ -181,8 +181,8 @@ export async function handleAiUpdate(update, env, services) {
     || !['private', 'group', 'supergroup'].includes(message.chat?.type)) return false;
   const group = message.chat.type !== 'private';
   let text = String(message.text ?? message.caption ?? '').slice(0, 4000);
-  if (group && !/^\/(play|book|suggest|suggest_off|help)(?:@LetovoFit)?(?:\s|$)/i.test(text)
-    && !/@LetovoFit\b/i.test(text) && message.reply_to_message?.from?.username?.toLowerCase() !== 'letovofit') return false;
+  if (group && !/^\/(play|book|suggest|suggest_off|help)(?:@LetovoFitBot)?(?:\s|$)/i.test(text)
+    && !/@LetovoFitBot\b/i.test(text) && message.reply_to_message?.from?.username?.toLowerCase() !== 'letovofitbot') return false;
   if (Number.isSafeInteger(update.update_id)) {
     const claim = await aiStatement(env, 'INSERT INTO ai_updates(id,created_at) VALUES(?,?) ON CONFLICT DO NOTHING RETURNING id', update.update_id, Date.now()).first();
     if (!claim) return true;
@@ -194,7 +194,7 @@ export async function handleAiUpdate(update, env, services) {
   try {
     if (group && await aiGroupCommand(message, text, env, services)) return true;
     if (/^\/(start|help)(?:@\w+)?(?:\s|$)/i.test(text)) {
-      await services.send(chatId, 'Я помогу найти, забронировать, перенести, повторить или отменить игру и выйти из состава. Напиши «Мои игры», чтобы увидеть свои игры и участие. Например: «Найди теннис завтра с 17:00 до 19:00 на час», «Забронируй корт 1 завтра с 17:00 до 18:00» или «Отмени мою бронь на теннис завтра в 17:00». Можно отправить голосовое. Для переноса: «Перенеси мою ближайшую игру на завтра в 18:00». Для повтора: «Повтори последнюю игру в субботу». Чтобы выйти: «Выйди из моей игры на волейбол». Для приглашения укажи @username.\nВ группе обратись ко мне через @LetovoFit или /play. Администратор может включить ежедневное предложение: /suggest 18:00.', { ...extra, reply_markup: { inline_keyboard: [[aiAppButton]] } });
+      await services.send(chatId, 'Я помогу найти, забронировать, перенести, повторить или отменить игру и выйти из состава. Напиши «Мои игры», чтобы увидеть свои игры и участие. Например: «Найди теннис завтра с 17:00 до 19:00 на час», «Забронируй корт 1 завтра с 17:00 до 18:00» или «Отмени мою бронь на теннис завтра в 17:00». Можно отправить голосовое. Для переноса: «Перенеси мою ближайшую игру на завтра в 18:00». Для повтора: «Повтори последнюю игру в субботу». Чтобы выйти: «Выйди из моей игры на волейбол». Для приглашения укажи @username.\nВ группе обратись ко мне через @LetovoFitBot или /play. Администратор может включить ежедневное предложение: /suggest 18:00.', { ...extra, reply_markup: { inline_keyboard: [[aiAppButton]] } });
       return true;
     }
     const rate = await aiStatement(env, `INSERT INTO ai_requests(id,actor_id,created_at) SELECT ?,?,?
@@ -204,7 +204,7 @@ export async function handleAiUpdate(update, env, services) {
       try { text = await aiTranscribe(message.voice, env, services.telegram, {deadline}); }
       catch { await services.send(chatId, 'Не удалось распознать голосовое. Попробуй короткое сообщение до двух минут или напиши запрос текстом.', extra); return true; }
     }
-    text = text.replace(/^\/(play|book)(?:@\w+)?\s*/i, '').replace(/@LetovoFit\b/ig, '').trim().slice(0, 4000);
+    text = text.replace(/^\/(play|book)(?:@\w+)?\s*/i, '').replace(/@LetovoFitBot\b/ig, '').trim().slice(0, 4000);
     if (!text) { await services.send(chatId, 'На какой площадке и когда хочешь поиграть? Например: «Теннис завтра после 17:00 на час».', extra); return true; }
     stage = 'snapshot';
     const context = await services.snapshot(actorId);

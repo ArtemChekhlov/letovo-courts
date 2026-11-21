@@ -895,7 +895,7 @@ async function gameCardPayload(env, card, now) {
     "SELECT 1 FROM friendships WHERE user_a=min(?,?) AND user_b=max(?,?) AND status='accepted'", row.host_id,card.viewer_id,row.host_id,card.viewer_id).first();
   const publicGame = row.visibility === 'open' && row.audience === 'all';
   const visible = publicGame || (privateChat && (isHost || joined || (row.visibility === 'open' && friend)));
-  if (!visible) return {text:'Данные игры доступны только её участникам и выбранной организатором аудитории. Открой приложение, чтобы проверить доступ.',reply_markup:{inline_keyboard:[[{text:'Открыть приложение',url:'https://t.me/LetovoFit?startapp'}], [refresh]]},next:0};
+  if (!visible) return {text:'Данные игры доступны только её участникам и выбранной организатором аудитории. Открой приложение, чтобы проверить доступ.',reply_markup:{inline_keyboard:[[{text:'Открыть приложение',url:'https://t.me/LetovoFitBot?startapp'}], [refresh]]},next:0};
   const members = await statement(env.DB, `SELECT p.first_name,p.last_name,p.username FROM join_requests j JOIN users p ON p.id=j.user_id
     WHERE j.booking_id=? AND j.status='accepted' ORDER BY p.first_name,p.last_name,p.id LIMIT 12`,row.id).all();
   const name = (p) => {const full=displayName(p);return p.username && full!==`@${p.username}` ? `${full} (@${p.username})` : full;};
@@ -912,7 +912,7 @@ async function gameCardPayload(env, card, now) {
   if(privateChat && (isHost || joined)) lines.splice(3,0,isHost?'Ты организатор':'Ты в составе');
   if(row.visibility==='closed') lines.push('Закрытая игра');
   else if(row.audience==='friends') lines.push('Только для друзей организатора');
-  const buttons = [[{text:'Открыть игру',url:`https://t.me/LetovoFit?startapp=game_${row.id}`}, refresh]];
+  const buttons = [[{text:'Открыть игру',url:`https://t.me/LetovoFitBot?startapp=game_${row.id}`}, refresh]];
   if(privateChat && row.starts_at>now) {
     if(isHost) buttons.push([{text:'Отменить игру',callback_data:`gc:c:${card.id}:${row.revision}`}]);
     else if(joined) buttons.push([{text:'Выйти из состава',callback_data:`gc:l:${card.id}:${row.revision}`}]);
@@ -1190,13 +1190,13 @@ async function sendBookingEvents(env, now) {
         const oldTime = `${whenRussian.format(timeAt(event.previous_date, event.previous_start_minute))}–${joinTimeRussian.format(timeAt(event.previous_date, event.previous_end_minute))}`;
         text = `Организатор перенёс игру.\nБыло: ${oldTime} (МСК).\nНовое время: ${where}\n${current.member_status === 'accepted' ? 'Твоё место сохранено. Подтверди, сможешь ли прийти в новое время.' : 'Проверь новое время в приложении.'}`;
         if (current.member_status === "accepted" && env.TELEGRAM_WEBHOOK_SECRET) buttons = [{ text: "Буду", callback_data: `rsvp:y:${event.booking_id}:${event.revision}` }, { text: "Не смогу", callback_data: `rsvp:n:${event.booking_id}:${event.revision}` }];
-        else buttons = [{ text: "Открыть игру", url: `https://t.me/LetovoFit?startapp=game_${event.booking_id}` }];
+        else buttons = [{ text: "Открыть игру", url: `https://t.me/LetovoFitBot?startapp=game_${event.booking_id}` }];
       }
     } else {
       const watch = await statement(env.DB, `SELECT id FROM venue_watches WHERE id = ? AND user_id = ? AND status = 'notified'`, event.watch_id, event.user_id).first();
       if (watch && timeAt(event.date, event.start_minute) > now) {
         text = `Нашлось подходящее свободное время.\n${where}\nМесто не занято за тобой: открой приложение и подтверди бронь. Перед записью проверим доступность ещё раз.`;
-        buttons = [{ text: "Посмотреть и забронировать", url: `https://t.me/LetovoFit?startapp=free_${event.watch_id}` }];
+        buttons = [{ text: "Посмотреть и забронировать", url: `https://t.me/LetovoFitBot?startapp=free_${event.watch_id}` }];
       }
     }
     let status = "sent";
@@ -1229,7 +1229,7 @@ async function sendRepeatNotices(env, now) {
       const text = `Организатор повторил игру.\n${venueNames.get(booking.venue_id)} · ${whenRussian.format(booking.starts_at)}–${joinTimeRussian.format(booking.ends_at)} (МСК).\n${booking.visibility === 'open' ? 'Если хочешь сыграть снова, подай заявку. Место автоматически не занято.' : 'Новая игра закрытая. Свяжись с организатором, если хочешь сыграть.'}`;
       try {
         const result = await sendNotification(env, notice.user_id, text, booking.visibility === 'open' ? {
-          reply_markup: { inline_keyboard: [[{ text: 'Присоединиться к игре', url: `https://t.me/LetovoFit?startapp=game_${booking.id}` }]] },
+          reply_markup: { inline_keyboard: [[{ text: 'Присоединиться к игре', url: `https://t.me/LetovoFitBot?startapp=game_${booking.id}` }]] },
         } : {}, "optional");
         if (!result.ok) {
           status = "failed";
@@ -1399,7 +1399,7 @@ export async function sendReminders(env, now = Date.now()) {
     try {
       const buttons = [{ text: "Буду", callback_data: `rsvp:y:${booking.id}:${booking.revision}` }];
       if (claim.user_id !== booking.host_id) buttons.push({ text: "Не смогу", callback_data: `rsvp:n:${booking.id}:${booking.revision}` });
-      else buttons.push({ text: "Открыть игру", url: `https://t.me/LetovoFit?startapp=game_${booking.id}` });
+      else buttons.push({ text: "Открыть игру", url: `https://t.me/LetovoFitBot?startapp=game_${booking.id}` });
       const canAnswer = env.TELEGRAM_WEBHOOK_SECRET && buttons.every((button) => !button.callback_data || button.callback_data.length <= 64);
       const response = await sendNotification(env, claim.user_id,
         `Скоро твоя игра в Летово.\n${venue} · ${time} (МСК).\n${canAnswer ? "Подтверди участие кнопкой «Буду»." : "Подтверди участие в приложении."}`,
@@ -1495,7 +1495,7 @@ export function assistantServices(env) {
     const target=await statement(env.DB,'SELECT id FROM users WHERE lower(username)=lower(?)',username.replace(/^@/,'')).first();
     if(!target||target.id===userId)throw new RequestError(404,'Получатель должен хотя бы раз открыть приложение.');
     if(booking.audience==='friends'&&!await statement(env.DB,`SELECT 1 FROM friendships WHERE user_a=min(?,?) AND user_b=max(?,?) AND status='accepted'`,userId,target.id,userId,target.id).first())throw new RequestError(403,'Эта игра доступна только друзьям организатора.');
-    const response=await sendNotification(env,target.id,`Тебя приглашают на игру.\n${venueNames.get(booking.venue_id)} · ${whenRussian.format(booking.starts_at)}–${joinTimeRussian.format(booking.ends_at)} (МСК).\nУчастие подтвердит организатор.`,{reply_markup:{inline_keyboard:[[{text:'Открыть приглашение',url:`https://t.me/LetovoFit?startapp=game_${booking.id}`}]]}},'optional');
+    const response=await sendNotification(env,target.id,`Тебя приглашают на игру.\n${venueNames.get(booking.venue_id)} · ${whenRussian.format(booking.starts_at)}–${joinTimeRussian.format(booking.ends_at)} (МСК).\nУчастие подтвердит организатор.`,{reply_markup:{inline_keyboard:[[{text:'Открыть приглашение',url:`https://t.me/LetovoFitBot?startapp=game_${booking.id}`}]]}},'optional');
     return {sent:response.ok&&!response.skipped,message:response.skipped?'Получатель отключил приглашения.':response.ok?'Приглашение отправлено.':'Не удалось доставить приглашение. Получателю нужно запустить бота.'};
   }
   async function cancel(userId, { bookingId, revision }) {
