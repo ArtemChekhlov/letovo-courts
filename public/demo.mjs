@@ -1,4 +1,4 @@
-import { ACHIEVEMENTS, BOOKING_EXTENSION_MINUTES, CLOSE_MINUTE, GAME_FORMATS, MAX_ACTIVE_BOOKINGS, MAX_VENUE_WATCHES, MINUTE_MS, OPEN_MINUTE, SKILL_LEVELS, TEAMS, VENUES, achievementStats, bookingDurationLimit, bookingPreferences, findWatchWindow, isDateKey, moveDate, sportsProgress, sportsSkills, timeAt, today, weeklyStreak, weekStart } from './domain.mjs';
+import { ACHIEVEMENTS, BOOKING_EXTENSION_MINUTES, CLOSE_MINUTE, GAME_FORMATS, MAX_ACTIVE_BOOKINGS, MAX_VENUE_WATCHES, MINUTE_MS, OPEN_MINUTE, SKILL_LEVELS, TEAMS, VENUES, achievementStats, pairStreak, bookingDurationLimit, bookingPreferences, findWatchWindow, isDateKey, moveDate, sportsProgress, sportsSkills, timeAt, today, weeklyStreak, weekStart } from './domain.mjs';
 
 const STORAGE_KEY = 'letovo-courts-demo-v1';
 const SELF = '100';
@@ -356,7 +356,10 @@ function readState(db, date, currentDate, now) {
       id, bookingId, venueId, date, startMinute, endMinute, person: person(db, userId),
     }));
   });
-  const friends = Object.entries(db.friends).map(([id, status]) => ({ ...person(db, id), status }));
+  const friends = Object.entries(db.friends).map(([id, status]) => ({ ...person(db, id), status,
+    ...(status === 'accepted' ? { pairStreak: pairStreak(db.bookings.filter(game =>
+      game.playedBy.includes(SELF) && game.playedBy.includes(id)), now) } : {}),
+  }));
   const friendGames = db.bookings
     .filter((booking) =>
       booking.visibility === 'open' &&

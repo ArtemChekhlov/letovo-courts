@@ -144,7 +144,7 @@ function building(ctx, outline, roof = '#f2eee1') {
 function drawBuildings(ctx) {
   // One continuous white footprint, without internal roof planes or seams.
   const school = 'M566 174L625 195L647 175L711 205L744 236L814 207L834 234L771 285L758 312L746 393L697 392L695 321L678 304L605 298L554 283L532 274Z';
-  path(ctx, school, '#ffffff', '#a4ad98', 1.2);
+  path(ctx, school, '#f2eee1', '#a4ad98', 1.2);
   building(ctx, 'M277 214L300 225L280 279L255 307L238 293L255 249Z');
   building(ctx, 'M359 190L387 195L385 248L378 284L352 284L354 244Z');
   building(ctx, 'M437 166L461 183L476 246L451 267L433 226L426 191Z');
@@ -284,4 +284,31 @@ export function drawCampus(canvas) {
   drawCourt(ctx, 'basketball-3', 'basketball', 0.2, 37, 24);
   drawCourt(ctx, 'workout-1', 'workout', 0.03, 15, 22);
   drawCourt(ctx, 'workout-2', 'workout', 0.03, 18, 22);
+}
+
+// The campus keeps its original coordinate system inside a world with 50%
+// extra room on every side. The surroundings are decorative, not extra venues.
+export function drawCampusSurroundings(canvas) {
+  canvas.width = width * 4;
+  canvas.height = height * 4;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  ctx.scale(2, 2);
+  const gradient = ctx.createLinearGradient(0, 0, 0, height * 2);
+  gradient.addColorStop(0, '#c7dcb6');
+  gradient.addColorStop(.55, '#dce9cc');
+  gradient.addColorStop(.75, '#94b88d');
+  gradient.addColorStop(1, '#789e7d');
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, width * 2, height * 2);
+  let seed = 4731;
+  const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+  for (let i = 0; i < 650; i++) {
+    const x = random() * width * 2, y = random() * height * 2;
+    if (x > width / 2 - 15 && x < width * 1.5 + 15 && y > height / 2 - 15 && y < height * 1.5 + 15) continue;
+    const r = 4 + random() * 6;
+    circle(ctx, x + 2, y + 3, r, '#35533c18');
+    circle(ctx, x, y, r, ['#8bb280', '#7ca57c', '#749b75'][i % 3]);
+    circle(ctx, x - r / 4, y - r / 4, r / 2, '#d3e6ab30');
+  }
 }

@@ -1,4 +1,4 @@
-import { ACHIEVEMENTS, BOOKING_EXTENSION_MINUTES, CLOSE_MINUTE, MAX_VENUE_WATCHES, MINUTE_MS, OPEN_MINUTE, TEAMS, VENUES, GAME_FORMATS, SKILL_LEVELS, skillLevelName, sportsSkills, achievementStats, bookingDurationLimit, bookingPreferences, findWatchWindow, isDateKey, moveDate, sportsProgress, timeAt, today, weekStart, weeklyStreak } from "../public/domain.mjs";
+import { ACHIEVEMENTS, BOOKING_EXTENSION_MINUTES, CLOSE_MINUTE, MAX_VENUE_WATCHES, MINUTE_MS, OPEN_MINUTE, TEAMS, VENUES, GAME_FORMATS, SKILL_LEVELS, skillLevelName, sportsSkills, achievementStats, pairStreak, bookingDurationLimit, bookingPreferences, findWatchWindow, isDateKey, moveDate, sportsProgress, timeAt, today, weekStart, weeklyStreak } from "../public/domain.mjs";
 
 const encoder = new TextEncoder();
 const telegramPublicKey = "e7bf03a2fa4602af4580703d88dda5bb59f32ed8b02a56c187fe7d34caed242d";
@@ -163,7 +163,7 @@ const friendGameCandidates = `WITH viewer (id, now) AS (VALUES (?, ?)), friend_g
 )`;
 
 async function state(db, id, date, now) {
-  const [users, bookings, members, friends, requests, attendance, awards, watches] = await db.batch([
+  const [users, bookings, members, friends, requests, attendance, awards, watches, pairGames] = await db.batch([
     statement(db, `SELECT id, first_name, last_name, username, photo, team, reminders, notification_mode, show_sports_progress, booking_preferences, sports_skills FROM users WHERE id = ?`, id),
     statement(db, `${friendGameCandidates}
       SELECT b.*, c.participant_count, c.seats_left, g.id IS NOT NULL is_friend_game,
@@ -212,8 +212,20 @@ async function state(db, id, date, now) {
     statement(db, `SELECT * FROM venue_watches WHERE user_id = ? AND date >= ?
       AND (date > ? OR end_minute * 60000 + unixepoch(date || 'T00:00:00+03:00') * 1000 > ?)
       ORDER BY date, start_minute, id LIMIT 20`, id, today(now), today(now), now),
+    statement(db, `SELECT theirs.user_id friendId, b.id, b.date, b.venue_id venueId,
+        b.start_minute startMinute, b.end_minute endMinute
+      FROM attendance mine JOIN attendance theirs ON theirs.booking_id = mine.booking_id AND theirs.user_id <> mine.user_id
+      JOIN bookings b ON b.id = mine.booking_id
+      JOIN friendships f ON f.user_a = min(mine.user_id, theirs.user_id)
+        AND f.user_b = max(mine.user_id, theirs.user_id) AND f.status = 'accepted'
+      WHERE mine.user_id = ? AND b.ends_at <= ?`, id, now),
   ]);
 
+  const pairGamesByFriend = new Map();
+  for (const game of pairGames.results) {
+    if (!pairGamesByFriend.has(game.friendId)) pairGamesByFriend.set(game.friendId, []);
+    pairGamesByFriend.get(game.friendId).push(game);
+  }
   const membersByBooking = new Map();
   for (const member of members.results) {
     const group = membersByBooking.get(member.booking_id) ?? [];
@@ -283,7 +295,9 @@ async function state(db, id, date, now) {
     waitlist: allBookings.filter((booking) => booking.myWaitlist),
     watches: watches.results.map(watchDto),
     friendGames: allBookings.filter((booking) => friendGameIds.has(booking.id)),
-    friends: friends.results.map((row) => ({ ...person(row), status: row.status })),
+    friends: friends.results.map((row) => ({ ...person(row), status: row.status,
+      ...(row.status === 'accepted' ? { pairStreak: pairStreak(pairGamesByFriend.get(row.id), now) } : {}),
+    })),
     requests: requests.results.map((row) => ({
       id: row.request_id, bookingId: row.booking_id, venueId: row.venue_id, date: row.date,
       startMinute: row.start_minute, endMinute: row.end_minute, person: person(row),

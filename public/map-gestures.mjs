@@ -86,7 +86,7 @@ export function distance(first, second) {
   return Math.hypot(second.x - first.x, second.y - first.y);
 }
 
-export function mountMapGestures(viewport, { map, setWidth }) {
+export function mountMapGestures(viewport, { map, setWidth, minWidthScale = 1, maxWidth = MAP_MAX_WIDTH }) {
   const pointers = new Map();
   let gesture = null, moved = false, suppressUntil = 0;
   const local = (point) => {
@@ -125,7 +125,7 @@ export function mountMapGestures(viewport, { map, setWidth }) {
     if (gesture.kind === 'pinch') {
       const points = [...pointers.values()], center = local(midpoint(...points));
       const frame = pinchFrame({ ...gesture, currentMidX: center.x, currentMidY: center.y,
-        currentDistance: distance(...points), viewportWidth: viewport.clientWidth });
+        currentDistance: distance(...points), viewportWidth: viewport.clientWidth * minWidthScale, maxWidth });
       setWidth(frame.width);
       viewport.scrollTo({ left: frame.left, top: frame.top, behavior: 'instant' });
     } else {
@@ -157,7 +157,7 @@ export function mountMapGestures(viewport, { map, setWidth }) {
     event.preventDefault();
     const anchor = local({ x: event.clientX, y: event.clientY });
     const frame = zoomAround({ oldWidth: map.offsetWidth, oldHeight: map.offsetHeight,
-      newWidth: clampMapWidth(map.offsetWidth * Math.exp(-event.deltaY * 0.01), viewport.clientWidth),
+      newWidth: clampMapWidth(map.offsetWidth * Math.exp(-event.deltaY * 0.01), viewport.clientWidth * minWidthScale, maxWidth),
       scrollLeft: viewport.scrollLeft, scrollTop: viewport.scrollTop, anchorX: anchor.x, anchorY: anchor.y });
     setWidth(frame.width);
     viewport.scrollTo({ left: frame.left, top: frame.top, behavior: 'instant' });

@@ -1,4 +1,4 @@
-import { drawCampus, pins } from './campus.mjs';
+import { drawCampus, drawCampusSurroundings, pins } from './campus.mjs';
 import { demoBooking, demoPlayerProfile, demoRequest, demoWatch } from './demo.mjs';
 import { ACHIEVEMENTS, BOOKING_EXTENSION_MINUTES, CLOSE_MINUTE, GAME_FORMATS, MAX_ACTIVE_BOOKINGS, MAX_VENUE_WATCHES, MINUTE_MS, OPEN_MINUTE, SKILL_LEVELS, SPORTS, TEAMS, TIME_ZONE, VENUES, bookingDurationLimit, bookingPreferences, findWatchWindow, gameFormatName, isDateKey, moveDate, skillLevelName, sportsSkills, timeAt, today } from './domain.mjs';
 import { mountGameSearch } from './search.mjs';
@@ -439,7 +439,9 @@ function renderFriends() {
     else buttons = `<button class="secondary" data-action="remove-friend" data-id="${id}">${friend.status === 'outgoing' ? 'Отозвать' : 'Удалить'}</button>`;
     const label = friend.status === 'outgoing' ? 'Запрос отправлен' : friend.status === 'incoming' ? 'Запрос в друзья' : undefined;
     return `<div class="row friend-row">
-      ${personMarkup(friend, label)}
+      <div class="friend-identity">${personMarkup(friend, label)}
+        ${friend.status === 'accepted' ? `<button class="pair-streak ${friend.pairStreak?.current ? 'is-active' : ''}" type="button" data-action="pair-streak" data-id="${id}">${icon('local_fire_department')}<span>${friend.pairStreak?.current ?? 0} ${plural(friend.pairStreak?.current ?? 0, ['неделя', 'недели', 'недель'])} вдвоём</span>${friend.pairStreak?.playedThisWeek ? icon('check') : ''}</button>` : ''}
+      </div>
       <span class="row-actions">${buttons}</span>
     </div>`;
   }).join('');
@@ -789,8 +791,8 @@ function revealVenue(id) {
   const point = pins[id];
   const viewport = $('map-viewport');
   const map = $('map-pan');
-  const x = point.x * map.offsetWidth;
-  const y = point.y * map.offsetHeight;
+  const x = (0.25 + point.x / 2) * map.offsetWidth;
+  const y = (0.25 + point.y / 2) * map.offsetHeight;
   const margin = 80;
   if (x < viewport.scrollLeft + margin || x > viewport.scrollLeft + viewport.clientWidth - margin
     || y < viewport.scrollTop + margin || y > viewport.scrollTop + viewport.clientHeight - margin) {
@@ -806,9 +808,9 @@ function setMapWidth(width) {
   const map = $('map-pan');
   const viewport = $('map-viewport');
   map.style.setProperty('--map-width', `${width}px`);
-  viewport.style.maxHeight = `${width * 672 / 1280}px`;
-  map.classList.toggle('is-overview', width < 720);
-  viewport.classList.toggle('is-overview', width <= viewport.clientWidth);
+  viewport.style.maxHeight = `${width / 2 * 672 / 1280}px`;
+  map.classList.toggle('is-overview', width / 2 < 720);
+  viewport.classList.toggle('is-overview', width / 2 <= viewport.clientWidth + 1);
 }
 
 function zoomMap(change, anchor = null) {
@@ -816,7 +818,7 @@ function zoomMap(change, anchor = null) {
   const viewport = $('map-viewport');
   const oldWidth = map.offsetWidth;
   const oldHeight = map.offsetHeight;
-  const width = clampMapWidth(change === 0 ? viewport.clientWidth : oldWidth + change, viewport.clientWidth);
+  const width = clampMapWidth(change === 0 ? viewport.clientWidth * 2 : oldWidth + change, viewport.clientWidth * 2, 3200);
   const frame = zoomAround({
     oldWidth,
     oldHeight,
@@ -827,7 +829,7 @@ function zoomMap(change, anchor = null) {
     anchorY: anchor?.y ?? viewport.clientHeight / 2,
   });
   setMapWidth(width);
-  viewport.scrollTo({ left: frame.left, top: frame.top, behavior: 'instant' });
+  viewport.scrollTo({ left: change === 0 ? width / 4 : frame.left, top: change === 0 ? width * 672 / 1280 / 4 : frame.top, behavior: 'instant' });
 }
 
 function resizeMap() {
@@ -838,8 +840,8 @@ function resizeMap() {
     zoomMap(0);
     return;
   }
-  viewport.style.maxHeight = `${map.offsetHeight}px`;
-  map.classList.toggle('is-overview', map.offsetWidth < 720);
+  viewport.style.maxHeight = `${map.offsetHeight / 2}px`;
+  map.classList.toggle('is-overview', map.offsetWidth / 2 < 720);
 }
 
 function closeSchedule(restore = true) {
@@ -1420,6 +1422,18 @@ function allowBot(onAllowed) {
   }
 }
 
+function showPairStreak(id) {
+  const friend = state.friends.find(item => item.id === id && item.status === 'accepted');
+  if (!friend) return;
+  const pair = friend.pairStreak ?? { current: 0, best: 0, games: 0, playedThisWeek: false };
+  openDialog(`${dialogHead('Серия вдвоём')}
+    ${personMarkup(friend)}
+    <div class="pair-streak-summary">${icon('local_fire_department')}<b>${pair.current}</b><span>${plural(pair.current, ['неделя', 'недели', 'недель'])} подряд</span></div>
+    <p>${pair.playedThisWeek ? 'На этой неделе вы уже сыграли вместе.' : pair.current ? 'Сыграйте вместе до конца недели, чтобы продолжить серию.' : 'Первая совместная игра начнёт вашу серию.'}</p>
+    <div class="pair-streak-stats"><span>Рекорд: <b>${pair.best} ${plural(pair.best, ['неделя', 'недели', 'недель'])}</b></span><span>Совместных игр: <b>${pair.games}</b></span></div>
+    <p class="pair-streak-help">Сыграйте в одной игре и оба отметьте «Я сыграл» после её окончания. Хотя бы одна такая игра в неделю продлевает серию. Неделя — с понедельника по воскресенье, по Москве.</p>`);
+}
+
 function showStreak() {
   if (!state.profile) return;
   const { streak, playedThisWeek } = state.profile;
@@ -1533,6 +1547,7 @@ document.addEventListener('click', (event) => {
       });
       break;
     case 'notification-mode': askNotificationMode(id); break;
+    case 'pair-streak': showPairStreak(id); break;
     case 'streak': showStreak(); break;
     case 'streak-mine': {
       appDialog.close();
@@ -1659,6 +1674,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 drawCampus($('campus'));
+drawCampusSurroundings($('map-surroundings'));
 $('pins').innerHTML = VENUES.map((place) => {
   const point = pins[place.id];
   return `<button type="button" class="pin" data-venue="${place.id}" style="left:${point.x * 100}%;top:${point.y * 100}%;--court-color:${place.color}" aria-label="${esc(place.name)}">
@@ -1667,7 +1683,9 @@ $('pins').innerHTML = VENUES.map((place) => {
 $('venue-count').textContent = `${VENUES.length} ${plural(VENUES.length, ['площадка', 'площадки', 'площадок'])}`;
 $('mode').hidden = !isDemo;
 const mapViewport = $('map-viewport');
-mountMapGestures(mapViewport, { map: $('map-pan'), setWidth: setMapWidth });
+setMapWidth(Math.max(mapViewport.clientWidth, 860) * 2);
+mapViewport.scrollTo({ left: ($('map-pan').offsetWidth - mapViewport.clientWidth) / 2, top: ($('map-pan').offsetHeight - mapViewport.clientHeight) / 2, behavior: 'instant' });
+mountMapGestures(mapViewport, { map: $('map-pan'), setWidth: setMapWidth, minWidthScale: 2, maxWidth: 3200 });
 new ResizeObserver(resizeMap).observe(mapViewport);
 const gameSearch = mountGameSearch($('game-search'), {
   getSnapshot: () => ({ date, stateDate, state, hasError: !$('error-bar').hidden }),

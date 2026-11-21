@@ -229,6 +229,23 @@ export function achievementStats(games, now = Date.now()) {
   };
 }
 
+// Receives only games for which both members of a pair have marked attendance.
+export function pairStreak(games, now = Date.now()) {
+  const unique = new Map();
+  for (const game of Array.isArray(games) ? games : []) {
+    if (isPlayedGame(game, now) && !unique.has(game.id)) unique.set(game.id, game);
+  }
+  const played = [...unique.values()];
+  const currentDate = today(now);
+  const currentWeek = weekStart(currentDate);
+  return {
+    current: weeklyStreak(played.map(game => game.date), currentDate),
+    best: achievementStats(played, now).bestStreak,
+    games: played.length,
+    playedThisWeek: played.some(game => weekStart(game.date) === currentWeek),
+  };
+}
+
 export const SPORTS = [...new Map(VENUES.map((venue) => [
   venue.sport, { name: venue.sport, icon: venue.icon, color: venue.color },
 ])).values()];

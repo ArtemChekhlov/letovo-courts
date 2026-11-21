@@ -145,6 +145,11 @@ console.log('map-gestures: ok');
  syncTelegramMapGestures(telegram,false);assert.equal(telegram.isVerticalSwipesEnabled,true,'Native swipes restored off the map');
  syncTelegramMapGestures(telegram,true);assert.equal(telegram.isVerticalSwipesEnabled,false,'Returning to the map disables native swipes again');
  emit('wheel',{ctrlKey:true,deltaY:1000,clientX:100,clientY:100});assert.equal(mapWidth,320,'Trackpad pinch clamps to overview');
+ // Expanded-world mode keeps campus size at half the world and preserves pan room.
+ mountMapGestures(viewport,{map,setWidth:w=>{mapWidth=w},minWidthScale:2,maxWidth:3200});
+ emit('wheel',{ctrlKey:true,deltaY:1000,clientX:100,clientY:100});assert.equal(mapWidth,640,'Campus fits viewport while world retains 50% margins');
+ emit('wheel',{ctrlKey:true,deltaY:-1000,clientX:100,clientY:100});assert.equal(mapWidth,3200,'Expanded world preserves the original campus zoom range');
+
 }
 
 assert.equal(syncTelegramMapGestures(null,true),false);

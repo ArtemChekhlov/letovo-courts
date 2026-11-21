@@ -9,7 +9,7 @@ const aiDay = (now) => {
   return `${value('year')}-${value('month')}-${value('day')}`;
 };
 const aiClock = (now) => new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit', hour12: false }).format(now);
-const aiAppButton = { text: 'Открыть LetovoFit', url: aiAppLink };
+const aiAppButton = { text: 'Открыть Letovo.Fit', url: aiAppLink };
 
 export function aiCancellationCandidates(plan, context, text, now = Date.now()) {
   const day = aiDay(now), [hour, minute] = aiClock(now).split(':').map(Number);
