@@ -62,12 +62,38 @@ async function telegramWebhook(request, env, ctx) {
   return new Response(null, { status: 204 });
 }
 
+export async function checkTelegramConnection(env, origin) {
+  if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_WEBHOOK_SECRET) return { status: 'missing_config' };
+  try {
+    const me = await callTelegramBotApi(env, 'getMe', {});
+    if (!me.ok) return { status: 'invalid_token', code: me.error_code };
+    const username = String(me.result?.username ?? '');
+    if (username.toLowerCase() !== 'letovofitbot') return { status: 'wrong_bot', username, botId: me.result?.id };
+    const hook = await callTelegramBotApi(env, 'getWebhookInfo', {});
+    if (!hook.ok) return { status: 'webhook_check_failed', code: hook.error_code };
+    const url = new URL('/api/telegram', origin).href;
+    const allowed = hook.result?.allowed_updates ?? [];
+    if (hook.result?.url !== url || !allowed.includes('message') || !allowed.includes('callback_query') || hook.result?.last_error_message) {
+      const result = await callTelegramBotApi(env, 'setWebhook', {
+        url, secret_token: env.TELEGRAM_WEBHOOK_SECRET,
+        allowed_updates: ['message', 'callback_query'], drop_pending_updates: false,
+      });
+      return { status: result.ok ? 'webhook_restored' : 'webhook_restore_failed', username, code: result.ok ? undefined : result.error_code };
+    }
+    return { status: 'connected', username, pending: hook.result?.pending_update_count ?? 0 };
+  } catch (error) {
+    return { status: 'telegram_unreachable', error: error?.name ?? 'Error' };
+  }
+}
+
 async function runReminders(request, env) {
   if (request.method !== 'POST') return new Response(null, { status: 405, headers: { Allow: 'POST' } });
   const expected = env.REMINDER_TRIGGER_SECRET ? `Bearer ${env.REMINDER_TRIGGER_SECRET}` : null;
   if (!sameSecret(request.headers.get('Authorization'), expected)) return new Response(null, { status: 403 });
+  const connection = await checkTelegramConnection(env, new URL(request.url).origin);
+  console.info('Telegram connection', JSON.stringify(connection));
   const [counts] = await Promise.all([sendReminders(env), runWaitlist(env), runAiGroupSuggestions(env, assistantServices(env))]);
-  return Response.json(counts);
+  return Response.json({ ...counts, telegram: connection });
 }
 
 function serveAsset(pathname, assets, method) {
