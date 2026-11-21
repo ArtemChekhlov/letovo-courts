@@ -535,7 +535,7 @@ function renderSettings() {
     <div class="notification-modes" role="group" aria-labelledby="notification-mode-title">${notificationModes.map(([id, title, hint]) => `<button class="notification-mode" type="button" data-action="notification-mode" data-id="${id}" aria-pressed="${notificationMode === id}"><span class="notification-radio" aria-hidden="true"></span><span><strong>${title}</strong><small>${hint}</small></span></button>`).join('')}</div>
     ${isDemo ? '<p class="hint">Демо. Сообщения не отправляются.</p>' : '<p class="hint">Бот отвечает на твои сообщения при любом режиме. Настройка относится к рассылке.</p>'}
   </section>
-  ${isDemo ? '<a class="action telegram-launch" href="https://t.me/LetovoSportBot?startapp">Открыть в Telegram</a>' : ''}`;
+  ${isDemo ? '<a class="action telegram-launch" href="https://t.me/LetovoFit?startapp">Открыть в Telegram</a>' : ''}`;
   if (state.sportsProgress) drawProgressWheel($('sports-wheel-summary'), state.sportsProgress);
 }
 
@@ -1238,7 +1238,7 @@ function showShareGame(id) {
     return;
   }
   const link = isDemo ? `${location.origin}/?game=${encodeURIComponent(id)}`
-    : `https://t.me/LetovoSportBot?startapp=game_${encodeURIComponent(id)}`;
+    : `https://t.me/LetovoFit?startapp=game_${encodeURIComponent(id)}`;
   const text = `${venueFor(booking.venueId).name} · ${dateLine(booking)} (МСК)\n${booking.participantCount ?? 1} из ${booking.maxParticipants ?? '—'} участников. ${audienceText(booking)}. Присоединяйся!`;
   const shareUrl = `https://t.me/share/url?${new URLSearchParams({ url: link, text })}`;
   openDialog(`${dialogHead('Позвать друзей')}<div class="invitation-preview">
