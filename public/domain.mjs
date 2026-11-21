@@ -15,6 +15,7 @@ export const VENUES = [
 export const OPEN_MINUTE = 9 * 60;
 export const CLOSE_MINUTE = 21 * 60;
 export const MINUTE_MS = 60_000;
+export const MAX_ACTIVE_BOOKINGS = 3;
 
 export const TEAMS = [
   { id: 'bears', name: 'Медведи', color: '#84cba4' },
@@ -68,3 +69,207 @@ export function weeklyStreak(playedDates, currentDate = today()) {
 export function timeAt(date, minute) {
   return Date.parse(`${date}T00:00:00+03:00`) + minute * MINUTE_MS;
 }
+
+const venueById = new Map(VENUES.map((venue) => [venue.id, venue]));
+
+function isPlayedGame(game, now) {
+  if (!game || typeof game !== 'object' || !isDateKey(game.date)) return false;
+  if (typeof game.id !== 'string' || !game.id) return false;
+  if (!venueById.has(game.venueId)) return false;
+
+  const { startMinute, endMinute } = game;
+  const hasValidMinutes =
+    Number.isInteger(startMinute) &&
+    Number.isInteger(endMinute) &&
+    startMinute >= OPEN_MINUTE &&
+    endMinute <= CLOSE_MINUTE &&
+    endMinute > startMinute;
+
+  return hasValidMinutes && timeAt(game.date, endMinute) <= now;
+}
+
+function isFlagged(value) {
+  return value === true || value === 1;
+}
+
+export function achievementStats(games, now = Date.now()) {
+  const playedGames = new Map();
+
+  if (Array.isArray(games)) {
+    for (const game of games) {
+      if (isPlayedGame(game, now) && !playedGames.has(game.id)) {
+        playedGames.set(game.id, game);
+      }
+    }
+  }
+
+  const validGames = [...playedGames.values()];
+  const venueIds = new Set();
+  const sports = new Set();
+  const playedWeeks = new Set();
+  let minutes = 0;
+  let hosted = 0;
+  let friendGames = 0;
+
+  for (const game of validGames) {
+    const venue = venueById.get(game.venueId);
+    minutes += game.endMinute - game.startMinute;
+    hosted += isFlagged(game.isHost) ? 1 : 0;
+    friendGames += isFlagged(game.withFriend) ? 1 : 0;
+    venueIds.add(venue.id);
+    sports.add(venue.sport);
+    playedWeeks.add(weekStart(game.date));
+  }
+
+  let bestStreak = 0;
+  let streak = 0;
+  let previousWeek = null;
+
+  for (const week of [...playedWeeks].sort()) {
+    streak = previousWeek !== null && moveDate(previousWeek, 7) === week ? streak + 1 : 1;
+    bestStreak = Math.max(bestStreak, streak);
+    previousWeek = week;
+  }
+
+  return {
+    games: validGames.length,
+    minutes,
+    hosted,
+    friendGames,
+    venues: venueIds.size,
+    sports: sports.size,
+    bestStreak,
+  };
+}
+
+export const SPORTS = [...new Map(VENUES.map((venue) => [
+  venue.sport, { name: venue.sport, icon: venue.icon, color: venue.color },
+])).values()];
+
+function activityLevel(minutes, step) {
+  return {
+    level: Math.floor(minutes / step) + 1,
+    xp: minutes,
+    levelProgress: minutes % step,
+    levelSize: step,
+    toNextLevel: step - minutes % step,
+  };
+}
+
+export function sportsProgress(games, now = Date.now()) {
+  const totals = achievementStats(games, now);
+  const sports = SPORTS.map((sport) => {
+    const entries = games.filter((game) => venueById.get(game.venueId)?.sport === sport.name);
+    const stats = achievementStats(entries, now);
+    return { ...sport, games: stats.games, minutes: stats.minutes, ...activityLevel(stats.minutes, 60) };
+  });
+  return {
+    totalGames: totals.games,
+    totalMinutes: totals.minutes,
+    ...activityLevel(totals.minutes, 180),
+    sports,
+  };
+}
+
+export const ACHIEVEMENTS = [
+  {
+    id: 'first-game',
+    name: 'Первый выход',
+    description: 'Отметь первую завершённую игру.',
+    icon: 'trophy',
+    color: '#4caf78',
+    metric: 'games',
+    target: 1,
+    unit: 'игр',
+  },
+  {
+    id: 'five-games',
+    name: 'Вошёл в ритм',
+    description: 'Отметь 5 завершённых игр.',
+    icon: 'sports_soccer',
+    color: '#ed9a3a',
+    metric: 'games',
+    target: 5,
+    unit: 'игр',
+  },
+  {
+    id: 'twenty-games',
+    name: 'На своей площадке',
+    description: 'Отметь 20 завершённых игр.',
+    icon: 'stars',
+    color: '#8d6bd1',
+    metric: 'games',
+    target: 20,
+    unit: 'игр',
+  },
+  {
+    id: 'five-hours',
+    name: 'Пять часов в игре',
+    description: 'Набери 300 минут в сыгранных играх.',
+    icon: 'timer',
+    color: '#4caf78',
+    metric: 'minutes',
+    target: 300,
+    unit: 'мин',
+  },
+  {
+    id: 'organizer',
+    name: 'Собираю команду',
+    description: 'Проведи и отметь 3 свои игры.',
+    icon: 'groups',
+    color: '#ed9a3a',
+    metric: 'hosted',
+    target: 3,
+    unit: 'игр',
+  },
+  {
+    id: 'with-friends',
+    name: 'Своя компания',
+    description: 'Отметь игру, где участвовал твой друг.',
+    icon: 'diversity_3',
+    color: '#8d6bd1',
+    metric: 'friendGames',
+    target: 1,
+    unit: 'игр',
+  },
+  {
+    id: 'explorer',
+    name: 'Исследователь кампуса',
+    description: 'Отметь игры на 3 разных площадках.',
+    icon: 'explore',
+    color: '#4caf78',
+    metric: 'venues',
+    target: 3,
+    unit: 'площадок',
+  },
+  {
+    id: 'multisport',
+    name: 'Пробую новое',
+    description: 'Отметь игры в 3 видах спорта.',
+    icon: 'sports',
+    color: '#ed9a3a',
+    metric: 'sports',
+    target: 3,
+    unit: 'видов спорта',
+  },
+  {
+    id: 'three-weeks',
+    name: 'Три недели подряд',
+    description: 'Отметь хотя бы по игре в 3 недели подряд.',
+    icon: 'local_fire_department',
+    color: '#8d6bd1',
+    metric: 'bestStreak',
+    target: 3,
+    unit: 'недель',
+  },
+  {
+    id: 'eight-weeks',
+    name: 'Спорт в привычке',
+    description: 'Отметь хотя бы по игре в 8 недель подряд.',
+    icon: 'workspace_premium',
+    color: '#4caf78',
+    metric: 'bestStreak',
+    target: 8,
+    unit: 'недель',
+  },
+];

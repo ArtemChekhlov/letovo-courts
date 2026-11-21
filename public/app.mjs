@@ -1,7 +1,8 @@
 import { drawCampus, pins } from './campus.mjs';
-import { demoRequest } from './demo.mjs';
-import { CLOSE_MINUTE, MINUTE_MS, OPEN_MINUTE, TEAMS, TIME_ZONE, VENUES, isDateKey, moveDate, timeAt, today } from './domain.mjs';
+import { demoPlayerProfile, demoRequest } from './demo.mjs';
+import { ACHIEVEMENTS, CLOSE_MINUTE, MAX_ACTIVE_BOOKINGS, MINUTE_MS, OPEN_MINUTE, TEAMS, TIME_ZONE, VENUES, isDateKey, moveDate, timeAt, today } from './domain.mjs';
 import { mountGameSearch } from './search.mjs';
+import { drawProgressWheel } from './progress-wheel.mjs';
 
 const telegram = window.Telegram?.WebApp;
 const isDemo = !telegram?.initData && (!telegram?.platform || telegram.platform === 'unknown');
@@ -25,7 +26,7 @@ const venueFor = (id) => VENUES.find((venue) => venue.id === id);
 const teamFor = (id) => TEAMS.find((team) => team.id === id);
 const telegramHandle = (person) => person?.username ? `@${person.username}` : '';
 const requiresProfile = () => !isDemo && state.profile?.profileComplete === false;
-const blank = { profile: null, bookings: [], friends: [], friendGames: [], requests: [], mine: [], waitlist: [] };
+const blank = { profile: null, bookings: [], friends: [], friendGames: [], requests: [], mine: [], waitlist: [], achievements: [], achievementStats: {} };
 
 let date = isDemo ? moveDate(today(), 1) : today();
 let venue = VENUES[0];
@@ -39,6 +40,7 @@ let toastTimer;
 let gameRefreshTimer;
 let scheduleTarget;
 let promptedForProfile = false;
+let profileRequestNumber = 0;
 let botWriteAccess = Boolean(telegram?.initDataUnsafe?.user?.allows_write_to_pm);
 
 telegram?.ready?.();
@@ -76,10 +78,10 @@ function personMarkup(person, label) {
   if (!person) return '';
   const team = teamFor(person.team);
   const color = team?.color ?? '#657f6c';
-  const display = telegramHandle(person) || person.name;
-  const fullName = person.name !== display ? person.name : '';
-  const details = [fullName, label, team?.name].filter(Boolean).join(' · ');
-  return `<span class="person"><span class="avatar" style="--team:${color}">${avatarMarkup(person)}</span><span class="person-body"><b>${esc(display)}</b>${details ? `<small>${esc(details)}</small>` : ''}</span></span>`;
+  const display = person.name || telegramHandle(person);
+  const handle = telegramHandle(person);
+  const details = [handle !== display ? handle : '', label, team?.name].filter(Boolean).join(' · ');
+  return `<button class="person profile-link" type="button" data-action="player-profile" data-id="${esc(person.id)}" aria-label="Открыть профиль ${esc(display)}"><span class="avatar" style="--team:${color}">${avatarMarkup(person)}</span><span class="person-body"><b>${esc(display)}</b>${details ? `<small>${esc(details)}</small>` : ''}</span></button>`;
 }
 
 function plural(number, words) {
@@ -167,9 +169,9 @@ function renderProfile() {
   const photo = avatarMarkup(profile);
   if (avatar.innerHTML !== photo) avatar.innerHTML = photo;
   avatar.style.setProperty('--team', team?.color ?? '#9db29c');
-  $('profile-name').textContent = telegramHandle(profile) || profile.name;
-  $('profile').setAttribute('aria-label', `Профиль ${telegramHandle(profile) || profile.name}`);
-  $('profile-team').textContent = team?.name ?? 'Летово';
+  $('profile-name').textContent = profile.name || telegramHandle(profile);
+  $('profile').setAttribute('aria-label', `Профиль ${profile.name || telegramHandle(profile)}`);
+  $('profile-team').textContent = [telegramHandle(profile) !== profile.name ? telegramHandle(profile) : '', team?.name ?? 'Летово'].filter(Boolean).join(' · ');
   $('streak-count').textContent = profile.streak;
   $('streak-unit').textContent = plural(profile.streak, ['неделя', 'недели', 'недель']);
   $('mine-dot').hidden = state.requests.length === 0 && !(state.waitlist ?? []).some((booking) =>
@@ -315,7 +317,9 @@ function renderMine() {
   </details>` : '';
   const markup = `${waitlist ? `<section class="panel"><h2>Лист ожидания</h2>${waitlist}${waitlistBotButton()}</section>` : ''}
   ${incoming ? `<section class="panel"><h2>Хотят сыграть с тобой</h2>${incoming}</section>` : ''}
-  <section class="panel"><h2>Предстоящие игры</h2>${visits(upcoming) || '<p class="hint">Ближайших игр пока нет.</p><button class="secondary empty-action" type="button" data-action="find-game">Найти игру</button>'}</section>${history}`;
+  <section class="panel"><div class="row"><h2>Предстоящие игры</h2><span class="booking-limit-count">${activeBookingCount()} / ${MAX_ACTIVE_BOOKINGS} броней</span></div>
+    <p class="hint">Можно держать до трёх своих броней до их завершения.</p>
+    ${visits(upcoming) || '<p class="hint">Ближайших игр пока нет.</p><button class="secondary empty-action" type="button" data-action="find-game">Найти игру</button>'}</section>${history}`;
   const container = $('mine-content');
   if (container.innerHTML !== markup) {
     const active = document.activeElement;
@@ -400,7 +404,7 @@ function renderSettings() {
       ${personMarkup(profile, profile.username || isDemo ? '' : `Telegram ID · ${profile.id}`)}
       <button class="secondary profile-edit" type="button" data-action="edit-profile">${profile.profileComplete ? 'Изменить имя' : 'Указать имя'}</button>
     </div>
-  </section>${botSettings}<section class="panel">
+  </section>${sportsProgressPanel()}${achievementsPanel()}${botSettings}<section class="panel">
     <h2>Команды Летово</h2>
     <p class="hint">Укажи свою команду. Её название и цвет рамки будут видны в профиле и открытых играх.</p>
     <div class="team-options">${choices.join('')}<button type="button" data-action="team" data-id="" aria-pressed="${!hasTeam}">Без команды</button></div>
@@ -410,6 +414,148 @@ function renderSettings() {
   </section><section class="panel"><div class="row"><div><h2>Недельная серия</h2><p class="hint">${profile.playedThisWeek ? 'Игра на этой неделе отмечена.' : 'Отметь завершённую игру, чтобы продолжить серию.'}</p></div>
     <button class="secondary" data-action="streak">${icon('local_fire_department')} ${profile.streak}</button></div></section>
   ${isDemo ? '<a class="action telegram-launch" href="https://t.me/LetovoSportBot?startapp">Открыть в Telegram</a>' : ''}`;
+  if (state.sportsProgress) drawProgressWheel($('sports-wheel-summary'), state.sportsProgress);
+}
+
+function sportsProgressPanel() {
+  const progress = state.sportsProgress;
+  if (!progress) return '';
+  return `<section class="panel sports-summary" aria-labelledby="sport-progress-heading">
+    <div class="row"><h2 id="sport-progress-heading">Спортивный прогресс</h2><span class="sport-level">Уровень ${progress.level}</span></div>
+    <p class="hint">${progress.totalGames} ${plural(progress.totalGames, ['сыгранная игра', 'сыгранные игры', 'сыгранных игр'])} · ${progress.totalMinutes} минут на площадках</p>
+    <canvas class="sports-wheel" id="sports-wheel-summary" aria-label="Колесо баланса по времени занятий" role="img"></canvas>
+    <button class="secondary" type="button" data-action="player-profile" data-id="${esc(state.profile.id)}">Прогресс по видам спорта</button>
+    <div class="row"><div><h3>Показывать мой прогресс</h3><p class="hint" id="progress-visibility-hint">Другие игроки видят уровни, колесо баланса и достижения.</p></div>
+      <button class="toggle" type="button" role="switch" aria-label="Показывать мой прогресс" aria-describedby="progress-visibility-hint" aria-checked="${state.profile.showSportsProgress !== false}" data-action="progress-visibility"></button></div>
+  </section>`;
+}
+
+function sportProgressCard(sport) {
+  return `<article class="sport-progress-card" style="--sport-color:${sport.color}">
+    <div class="row"><h3>${icon(sport.icon)}${esc(sport.name)}</h3><span>Уровень ${sport.level}</span></div>
+    <p>${sport.games} ${plural(sport.games, ['игра', 'игры', 'игр'])} · ${sport.minutes} мин</p>
+    <div class="sport-progress-bar" role="progressbar" aria-label="Прогресс в спорте ${esc(sport.name)}" aria-valuemin="0" aria-valuemax="${sport.levelSize}" aria-valuenow="${sport.levelProgress}">
+      <span style="width:${sport.levelProgress / sport.levelSize * 100}%"></span>
+    </div>
+    <small>${sport.toNextLevel} мин до уровня ${sport.level + 1}</small>
+  </article>`;
+}
+
+function sportsProfileMarkup(player, progress, achievements) {
+  const handle = telegramHandle(player);
+  const team = teamFor(player.team);
+  const earnedIds = new Set(achievements.filter((item) => item.earnedAt).map((item) => item.id));
+  const earned = ACHIEVEMENTS.filter((item) => earnedIds.has(item.id));
+  const title = player.name || handle;
+  const favorite = progress?.sports.filter((sport) => sport.minutes > 0)
+    .sort((a, b) => b.minutes - a.minutes).slice(0, 2).map((sport) => sport.name).join(' · ');
+  return `${dialogHead('Профиль игрока')}
+    <div class="sport-profile-hero">
+      <span class="profile-avatar" style="--team:${team?.color ?? '#9db294'}">${avatarMarkup(player)}</span>
+      <div><h3>${esc(title)}</h3>${handle && handle !== title ? `<p>${esc(handle)}</p>` : ''}${team ? `<small>${esc(team.name)}</small>` : ''}</div>
+    </div>
+    ${progress ? `<section class="sport-profile-stats">
+      <div><span>Общий уровень</span><strong>${progress.level}</strong></div>
+      <div><span>Сыграно игр</span><strong>${progress.totalGames}</strong></div>
+      <div><span>Опыт · XP</span><strong>${progress.xp}</strong></div>
+    </section>
+    <div class="sport-profile-chart"><h3>Колесо баланса</h3>
+      <p>${favorite ? `Чаще всего · ${esc(favorite)}` : 'Пока нет отмеченных игр.'}</p>
+      <canvas id="player-sports-wheel" class="sports-wheel" role="img" aria-label="Время в футболе, теннисе, баскетболе, волейболе и на турниках"></canvas>
+    </div>
+    <p class="dialog-p sport-level-explanation">1 минута сыгранного времени = 1 XP. Новый общий уровень каждые 180 XP, уровень отдельного спорта — каждые 60 XP. До следующего общего уровня ${progress.toNextLevel} XP.</p>
+    <div class="sport-progress-grid">${progress.sports.map(sportProgressCard).join('')}</div>
+    <section class="public-profile-awards"><h3>Достижения · ${earned.length} из ${ACHIEVEMENTS.length}</h3>
+      ${earned.length ? `<div class="public-award-list">${earned.map((item) => `<div>${achievementBadge(item)}<span>${esc(item.name)}</span></div>`).join('')}</div>`
+        : '<p class="dialog-p">Первая награда ждёт первой отмеченной игры.</p>'}</section>`
+      : '<p class="dialog-p">Игрок скрыл спортивный прогресс.</p>'}`;
+}
+
+async function showPlayerProfile(id) {
+  const version = ++profileRequestNumber;
+  openDialog(`${dialogHead('Профиль игрока')}<p class="dialog-p" role="status">Загружаем профиль…</p>`, { playerId: id, sportsProgress: true });
+  try {
+    let payload;
+    if (isDemo) payload = demoPlayerProfile(id);
+    else {
+      const response = await fetch('/api/profile', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store',
+        body: JSON.stringify({ userId: id, initData: telegram?.initData }),
+      });
+      payload = await response.json();
+      if (!response.ok || !payload?.profile) throw new Error(payload?.error ?? 'Не удалось открыть профиль.');
+    }
+    if (version !== profileRequestNumber || !appDialog.open || dialogState?.playerId !== id) return;
+    openDialog(sportsProfileMarkup(payload.profile, payload.sportsProgress, payload.achievements),
+      { playerId: id, sportsProgress: true });
+    if (payload.sportsProgress) drawProgressWheel($('player-sports-wheel'), payload.sportsProgress);
+  } catch (error) {
+    if (version !== profileRequestNumber || !appDialog.open || dialogState?.playerId !== id) return;
+    openDialog(`${dialogHead('Профиль игрока')}<p class="dialog-error" role="alert">${esc(error.message)}</p>
+      <button class="action" type="button" data-action="player-profile" data-id="${esc(id)}">Повторить</button>`, { playerId: id, sportsProgress: true });
+  }
+}
+
+function achievementItems() {
+  return ACHIEVEMENTS.map((definition) => ({
+    ...definition,
+    ...(state.achievements ?? []).find((item) => item.id === definition.id),
+  }));
+}
+
+function achievementBadge(achievement) {
+  return `<span class="achievement-badge" style="--award-color:${achievement.color}">${icon(achievement.icon)}</span>`;
+}
+
+function achievementsPanel() {
+  const items = achievementItems();
+  const earned = items.filter((item) => item.earnedAt);
+  const recent = [...earned].sort((a, b) => b.earnedAt - a.earnedAt).slice(0, 3);
+  const stats = state.achievementStats ?? {};
+  return `<section class="panel achievements-summary" aria-labelledby="achievements-heading">
+    <div class="row"><h2 id="achievements-heading">Достижения</h2><span class="achievement-count">${earned.length} / ${items.length}</span></div>
+    <div class="achievement-stats">
+      <div><strong>${stats.games ?? 0}</strong><span>сыгранных игр</span></div>
+      <div><strong>${stats.minutes ?? 0}</strong><span>минут на площадке</span></div>
+      <div><strong>${stats.bestStreak ?? 0}</strong><span>недель · рекорд</span></div>
+    </div>
+    ${recent.length ? `<div class="recent-achievements">${recent.map((achievement) =>
+      `<div>${achievementBadge(achievement)}<span>${esc(achievement.name)}</span></div>`).join('')}</div>`
+      : '<p class="hint">Отметь завершённую игру в «Моих бронях», чтобы получить первую награду.</p>'}
+    <button class="secondary" type="button" data-action="achievements">${icon('trophy')} Все достижения</button>
+  </section>`;
+}
+
+function achievementCard(achievement) {
+  const earned = Boolean(achievement.earnedAt);
+  const current = Math.min(achievement.target, achievement.progress ?? 0);
+  const progress = `${current} из ${achievement.target} ${achievement.unit}`;
+  const earnedLabel = earned
+    ? `<span class="achievement-earned">${icon('check')} Получено ${longDate.format(toDate(today(new Date(achievement.earnedAt))))}</span>`
+    : `<span class="achievement-progress-text">${progress}</span>`;
+  return `<article class="achievement-card ${earned ? 'is-earned' : 'is-locked'}" style="--award-color:${achievement.color}">
+    <div class="achievement-card-head">${achievementBadge(achievement)}<h3>${esc(achievement.name)}</h3></div>
+    <p>${esc(achievement.description)}</p>
+    <div class="achievement-progress" role="progressbar" aria-label="${esc(achievement.name)}" aria-valuemin="0" aria-valuemax="${achievement.target}" aria-valuenow="${current}" aria-valuetext="${earned ? 'Достижение получено' : progress}">
+      <span style="width:${current / achievement.target * 100}%"></span>
+    </div>
+    ${earnedLabel}
+  </article>`;
+}
+
+function showAchievements() {
+  const items = achievementItems();
+  const earnedCount = items.filter((achievement) => achievement.earnedAt).length;
+  openDialog(`${dialogHead('Достижения')}
+    <p class="dialog-p">${earnedCount} из ${items.length} получено. Засчитываются игры, отмеченные сыгранными после завершения. Полученные награды сохраняются.</p>
+    <div class="achievement-grid">${items.map(achievementCard).join('')}</div>`, { achievements: true });
+}
+
+function showAchievementUnlock(achievements) {
+  const items = achievementItems().filter((item) => achievements.some((achievement) => achievement.id === item.id));
+  openDialog(`${dialogHead(items.length === 1 ? 'Новое достижение' : 'Новые достижения')}
+    <div class="achievement-grid">${items.map(achievementCard).join('')}</div>
+    <button class="action" type="button" data-action="achievements">К коллекции</button>`, { achievements: true });
 }
 
 function renderAll(options) {
@@ -527,6 +673,19 @@ function zoomMap(change) {
   document.querySelector('[data-action="map-zoom-in"]').disabled = width >= 1600;
 }
 
+function resizeMap() {
+  const map = $('map-pan');
+  const viewport = $('map-viewport');
+  // Keep the whole-campus view fitted after rotating a phone or resizing a window.
+  if (viewport.classList.contains('is-overview')) {
+    zoomMap(0);
+    return;
+  }
+  map.classList.toggle('is-overview', map.offsetWidth < 720);
+  document.querySelector('[data-action="map-zoom-out"]').disabled = map.offsetWidth <= viewport.clientWidth;
+  document.querySelector('[data-action="map-zoom-in"]').disabled = map.offsetWidth >= 1600;
+}
+
 function closeSchedule(restore = true) {
   if (!document.body.classList.contains('schedule-open')) return;
   document.body.classList.remove('schedule-open');
@@ -539,6 +698,8 @@ function closeSchedule(restore = true) {
 
 function openDialog(markup, details = null) {
   dialogState = details;
+  appDialog.classList.toggle('achievements-dialog', Boolean(details?.achievements));
+  appDialog.classList.toggle('sports-dialog', Boolean(details?.sportsProgress));
   $('dialog-content').innerHTML = markup;
   if (!appDialog.open) appDialog.showModal();
   resetBackButton();
@@ -570,6 +731,7 @@ function showProfileForm() {
 function showBookingForm(freeEnd, preset) {
   if (stateDate !== date) return;
   if (requiresProfile()) { showProfileForm(); return; }
+  if (!canCreateBooking()) return;
   const free = dayTimeline().find((item) => !item.id && (preset
     ? item.startMinute <= preset.startMinute && preset.endMinute <= item.endMinute
     : freeEnd === undefined || item.endMinute === freeEnd));
@@ -589,12 +751,25 @@ function repeatBooking(id) {
   const original = state.mine.find((booking) => booking.id === id && booking.relation === 'mine');
   if (!original) return;
   if (requiresProfile()) { showProfileForm(); return; }
+  if (!canCreateBooking()) return;
   const current = today();
   const tomorrow = moveDate(current, 1);
   const followingWeek = moveDate(original.date, 7);
   const lastDate = moveDate(current, 14);
   const date = followingWeek < tomorrow || followingWeek > lastDate ? tomorrow : followingWeek;
   showBookingEditor({ ...original, date, maxParticipants: original.maxParticipants ?? 4 });
+}
+
+function activeBookingCount() {
+  return state.mine.filter((booking) => booking.relation === 'mine' && endsAt(booking) > Date.now()).length;
+}
+
+function canCreateBooking() {
+  if (activeBookingCount() < MAX_ACTIVE_BOOKINGS) return true;
+  openDialog(`${dialogHead('Лимит активных броней')}
+    <p class="dialog-p">У тебя уже есть три активные брони. Можно создать новую после отмены или завершения одной из них.</p>
+    <button class="action" type="button" data-action="streak-mine">К моим броням</button>`);
+  return false;
 }
 
 function showBookingEditor(draft, free) {
@@ -644,6 +819,10 @@ function showDialogError(messageText) {
 
 function submitBooking(form) {
   if (!dialogState) return;
+  if (activeBookingCount() >= MAX_ACTIVE_BOOKINGS) {
+    showDialogError('Достигнут лимит трёх активных броней. Отмени одну из предстоящих броней.');
+    return;
+  }
   const data = new FormData(form);
   const startMinute = readMinute(data.get('start'));
   const endMinute = readMinute(data.get('end'));
@@ -782,6 +961,7 @@ async function act(action, data, success, requestedDate = date) {
   if (pending || !state.profile) return;
   pending = true;
   const version = ++loadNumber;
+  const previousAwards = new Set((state.achievements ?? []).filter((item) => item.earnedAt).map((item) => item.id));
   const disabled = [...document.querySelectorAll('button:not(:disabled)')].filter((button) => button.closest('dialog, #mine-content, #friends-content, #settings-content, #game-search'));
   disabled.forEach((button) => { button.disabled = true; });
   try {
@@ -798,8 +978,12 @@ async function act(action, data, success, requestedDate = date) {
     } else {
       await loadDay();
     }
-    if (appDialog.open) appDialog.close();
-    if (success) message(success);
+    const newAwards = (state.achievements ?? []).filter((item) => item.earnedAt && !previousAwards.has(item.id));
+    if (action === 'played' && newAwards.length) showAchievementUnlock(newAwards);
+    else {
+      if (appDialog.open) appDialog.close();
+      if (success) message(success);
+    }
   } catch (error) {
     if (error.status === 409) {
       await loadDay();
@@ -874,6 +1058,11 @@ document.addEventListener('click', (event) => {
     return;
   }
   switch (action) {
+    case 'player-profile': void showPlayerProfile(id); break;
+    case 'progress-visibility':
+      void act('settings', { showSportsProgress: state.profile.showSportsProgress === false }, 'Видимость прогресса обновлена');
+      break;
+    case 'achievements': showAchievements(); break;
     case 'map-overview': zoomMap(0); break;
     case 'map-zoom-out': zoomMap(-180); break;
     case 'map-zoom-in': zoomMap(180); break;
@@ -1024,6 +1213,8 @@ function stopMapDrag() {
 }
 mapViewport.addEventListener('pointerup', stopMapDrag);
 mapViewport.addEventListener('pointercancel', stopMapDrag);
+mapViewport.addEventListener('lostpointercapture', stopMapDrag);
+new ResizeObserver(resizeMap).observe(mapViewport);
 const gameSearch = mountGameSearch($('game-search'), {
   getSnapshot: () => ({ date, stateDate, state, hasError: !$('error-bar').hidden }),
   chooseDate: (next) => next === date && !$('error-bar').hidden ? void loadDay(true) : chooseDate(next),

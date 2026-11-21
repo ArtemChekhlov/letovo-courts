@@ -1,4 +1,4 @@
-import { CLOSE_MINUTE, OPEN_MINUTE, TEAMS, VENUES, isDateKey, moveDate, timeAt, today, weekStart, weeklyStreak } from "../public/domain.mjs";
+import { ACHIEVEMENTS, CLOSE_MINUTE, OPEN_MINUTE, TEAMS, VENUES, achievementStats, isDateKey, moveDate, sportsProgress, timeAt, today, weekStart, weeklyStreak } from "../public/domain.mjs";
 
 const encoder = new TextEncoder();
 const telegramPublicKey = "e7bf03a2fa4602af4580703d88dda5bb59f32ed8b02a56c187fe7d34caed242d";
@@ -12,6 +12,7 @@ const bookingConflicts = {
   booking_guest_overlap: "У этого игрока уже есть бронь или подтверждённая игра, которая пересекается по времени.",
   booking_capacity_full: "Свободных мест на эту игру уже нет.",
   booking_waitlisted: "Ты уже в листе ожидания этой игры.",
+  booking_active_limit: "Можно держать не более трёх активных броней. Отмени одну из своих предстоящих броней или дождись её завершения.",
 };
 const waitlistOfferTime = 15 * 60 * 1000;
 
@@ -156,8 +157,8 @@ const friendGameCandidates = `WITH viewer (id, now) AS (VALUES (?, ?)), friend_g
 )`;
 
 async function state(db, id, date, now) {
-  const [users, bookings, members, friends, requests, attendance] = await db.batch([
-    statement(db, `SELECT id, first_name, last_name, username, photo, team, reminders FROM users WHERE id = ?`, id),
+  const [users, bookings, members, friends, requests, attendance, awards] = await db.batch([
+    statement(db, `SELECT id, first_name, last_name, username, photo, team, reminders, show_sports_progress FROM users WHERE id = ?`, id),
     statement(db, `${friendGameCandidates}
       SELECT b.*, c.participant_count, c.seats_left, g.id IS NOT NULL is_friend_game,
         p.first_name host_first_name, p.last_name host_last_name,
@@ -193,8 +194,8 @@ async function state(db, id, date, now) {
       FROM join_requests j JOIN bookings b ON b.id = j.booking_id JOIN users p ON p.id = j.user_id
       WHERE b.host_id = ? AND b.starts_at > ? AND b.visibility = 'open' AND j.status = 'pending'
       ORDER BY b.date, b.start_minute, coalesce(p.first_name, p.username, ''), p.last_name, p.id`, id, now),
-    statement(db, `SELECT DISTINCT b.date FROM attendance a JOIN bookings b ON b.id = a.booking_id
-      WHERE a.user_id = ?`, id),
+    playedGamesStatement(db, id, now),
+    statement(db, `SELECT achievement_id, earned_at FROM player_achievements WHERE user_id = ?`, id),
   ]);
 
   const membersByBooking = new Map();
@@ -234,13 +235,19 @@ async function state(db, id, date, now) {
   const current = today(now);
   const start = weekStart(current);
   const playedDates = attendance.results.map((row) => row.date);
+  const stats = achievementStats(attendance.results, now);
+  const achievements = await awardAchievements(db, id, stats, awards.results, now);
   return {
+    achievements,
+    achievementStats: stats,
+    sportsProgress: sportsProgress(attendance.results, now),
     profile: {
       ...person(player),
       firstName: player.first_name ?? "",
       lastName: player.last_name ?? "",
       profileComplete: profileComplete(player),
       reminders: Boolean(player.reminders),
+      showSportsProgress: Boolean(player.show_sports_progress),
       streak: weeklyStreak(playedDates, current),
       playedThisWeek: playedDates.some((played) => played >= start && played <= current),
     },
@@ -254,6 +261,66 @@ async function state(db, id, date, now) {
       startMinute: row.start_minute, endMinute: row.end_minute, person: person(row),
     })),
   };
+}
+
+function playedGamesStatement(db, id, now) {
+  return statement(db, `SELECT b.id, b.date, b.venue_id venueId, b.start_minute startMinute, b.end_minute endMinute,
+      b.host_id = a.user_id isHost,
+      EXISTS (
+        SELECT 1 FROM friendships f
+        WHERE f.status = 'accepted' AND (f.user_a = a.user_id OR f.user_b = a.user_id)
+          AND (CASE WHEN f.user_a = a.user_id THEN f.user_b ELSE f.user_a END = b.host_id
+            OR EXISTS (
+              SELECT 1 FROM join_requests j WHERE j.booking_id = b.id AND j.status = 'accepted'
+                AND j.user_id = CASE WHEN f.user_a = a.user_id THEN f.user_b ELSE f.user_a END
+            ))
+      ) withFriend
+    FROM attendance a JOIN bookings b ON b.id = a.booking_id
+    WHERE a.user_id = ? AND b.ends_at <= ?`, id, now);
+}
+
+async function readPlayerProfile(db, viewerId, targetId, now) {
+  if (typeof targetId !== "string" || !/^[1-9]\d{0,19}$/.test(targetId)) {
+    throw new RequestError(400, "Выбери профиль игрока.");
+  }
+  const row = await statement(db, `SELECT id, first_name, last_name, username, photo, team, show_sports_progress
+    FROM users WHERE id = ?`, targetId).first();
+  if (!row) throw new RequestError(404, "Этот игрок ещё не открыл приложение.");
+  const isSelf = viewerId === row.id;
+  const visible = isSelf || Boolean(row.show_sports_progress);
+  const profile = { ...person(row), isSelf, progressVisible: visible };
+  if (!visible) return { profile, sportsProgress: null, achievements: [] };
+  const [games, awards] = await db.batch([
+    playedGamesStatement(db, targetId, now),
+    statement(db, `SELECT achievement_id, earned_at FROM player_achievements WHERE user_id = ?`, targetId),
+  ]);
+  const stats = achievementStats(games.results, now);
+  return {
+    profile,
+    sportsProgress: sportsProgress(games.results, now),
+    achievements: await awardAchievements(db, targetId, stats, awards.results, now),
+  };
+}
+
+async function awardAchievements(db, id, stats, existing, now) {
+  const earned = new Map(existing.map((award) => [award.achievement_id, award.earned_at]));
+  const newlyEarned = ACHIEVEMENTS.filter((achievement) =>
+    !earned.has(achievement.id) && stats[achievement.metric] >= achievement.target);
+  if (newlyEarned.length) {
+    const statements = newlyEarned.map((achievement) => statement(db,
+      `INSERT INTO player_achievements (user_id, achievement_id, earned_at) VALUES (?, ?, ?)
+        ON CONFLICT (user_id, achievement_id) DO NOTHING`, id, achievement.id, now));
+    statements.push(statement(db, `SELECT achievement_id, earned_at FROM player_achievements WHERE user_id = ?`, id));
+    const results = await db.batch(statements);
+    for (const award of results.at(-1).results) earned.set(award.achievement_id, award.earned_at);
+  }
+  return ACHIEVEMENTS.map((achievement) => ({
+    id: achievement.id,
+    progress: earned.has(achievement.id)
+      ? Math.max(achievement.target, stats[achievement.metric])
+      : stats[achievement.metric],
+    earnedAt: earned.get(achievement.id) ?? null,
+  }));
 }
 
 function requiredId(value) {
@@ -432,12 +499,17 @@ async function markPlayed(db, id, data, now) {
   if (!played) throw new RequestError(409, "Можно отметить только своё закончившееся занятие.");
 }
 
-async function updateSettings(db, id, { team, reminders }) {
+async function updateSettings(db, id, { team, reminders, showSportsProgress }) {
   if (team !== undefined && team !== "" && !teamIds.has(team)) throw new RequestError(400, "Такой команды нет.");
   if (reminders !== undefined && typeof reminders !== "boolean") throw new RequestError(400, "Неверная настройка напоминаний.");
-  if (team === undefined && reminders === undefined) return;
-  await statement(db, `UPDATE users SET team = coalesce(?, team), reminders = coalesce(?, reminders) WHERE id = ?`,
-    team ?? null, reminders === undefined ? null : Number(reminders), id).run();
+  if (showSportsProgress !== undefined && typeof showSportsProgress !== "boolean") {
+    throw new RequestError(400, "Проверь видимость спортивного прогресса.");
+  }
+  if (team === undefined && reminders === undefined && showSportsProgress === undefined) return;
+  await statement(db, `UPDATE users SET team = coalesce(?, team), reminders = coalesce(?, reminders),
+    show_sports_progress = coalesce(?, show_sports_progress) WHERE id = ?`,
+    team ?? null, reminders === undefined ? null : Number(reminders),
+    showSportsProgress === undefined ? null : Number(showSportsProgress), id).run();
 }
 
 function profileNamePart(value, label) {
@@ -464,7 +536,8 @@ async function performAction(db, id, date, action, data, now) {
   if (action === "saveProfile") return saveProfile(db, id, data);
   const isCleanup = ["cancel", "removeFriend", "leaveGame", "leaveWaitlist"].includes(action)
     || ((action === "reviewJoin" || action === "reviewFriend") && data.accept === false)
-    || (action === "settings" && data.reminders === false && data.team === undefined);
+    || (action === "settings" && data.reminders === false && data.team === undefined && data.showSportsProgress === undefined)
+    || (action === "settings" && data.showSportsProgress === false && data.team === undefined && data.reminders === undefined);
   if (!isCleanup) await requireProfileComplete(db, id);
   switch (action) {
     case "book": return createBooking(db, id, date, data, now);
@@ -524,7 +597,7 @@ function bookingConflictMessage(error) {
 export async function handleApi(request, env, ctx) {
   try {
     const path = new URL(request.url).pathname;
-    if (!["/api/state", "/api/action"].includes(path)) throw new RequestError(404, "Такого адреса нет.");
+    if (!["/api/state", "/api/action", "/api/profile"].includes(path)) throw new RequestError(404, "Такого адреса нет.");
     if (request.method !== "POST") throw new RequestError(405, "Этот запрос должен быть POST.");
     if (!env.DB || !(env.TELEGRAM_BOT_TOKEN || env.TELEGRAM_BOT_ID)) {
       throw new RequestError(503, "Подключение к Telegram ещё не настроено.");
@@ -538,6 +611,7 @@ export async function handleApi(request, env, ctx) {
     const date = body.date ?? current;
     if (!isDateKey(date) || date > moveDate(current, 14)) throw new RequestError(400, "Выбери доступную дату.");
     await syncTelegramIdentity(env.DB, user);
+    if (path === "/api/profile") return reply(await readPlayerProfile(env.DB, user.id, body.userId, now));
     if (path === "/api/action") {
       const data = body.data ?? {};
       if (typeof data !== "object" || Array.isArray(data)) throw new RequestError(400, "Неверный формат действия.");

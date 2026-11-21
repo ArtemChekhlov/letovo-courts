@@ -1,4 +1,4 @@
-import { CLOSE_MINUTE, MINUTE_MS, OPEN_MINUTE, TEAMS, VENUES, isDateKey, moveDate, timeAt, today, weeklyStreak, weekStart } from './domain.mjs';
+import { ACHIEVEMENTS, CLOSE_MINUTE, MAX_ACTIVE_BOOKINGS, MINUTE_MS, OPEN_MINUTE, TEAMS, VENUES, achievementStats, isDateKey, moveDate, sportsProgress, timeAt, today, weeklyStreak, weekStart } from './domain.mjs';
 
 const STORAGE_KEY = 'letovo-courts-demo-v1';
 const SELF = '100';
@@ -205,7 +205,54 @@ function sortByDateThenStart(a, b) {
   return a.date.localeCompare(b.date) || a.startMinute - b.startMinute || a.venueId.localeCompare(b.venueId);
 }
 
+function demoSportSummary(db, playerId, now) {
+  const friendIds = playerId === SELF
+    ? Object.keys(db.friends).filter((id) => db.friends[id] === 'accepted')
+    : db.friends[playerId] === 'accepted' ? [SELF] : [];
+  const played = db.bookings.filter((booking) => booking.playedBy.includes(playerId)).map((booking) => ({
+    ...booking,
+    isHost: booking.hostId === playerId,
+    withFriend: friendIds.includes(booking.hostId) || acceptedRequests(booking).some(
+      (request) => friendIds.includes(request.userId)),
+  }));
+  const stats = achievementStats(played, now);
+  db.achievements ??= {};
+  db.playerAchievements ??= {};
+  let awards = db.achievements;
+  if (playerId !== SELF) {
+    db.playerAchievements[playerId] ??= {};
+    awards = db.playerAchievements[playerId];
+  }
+  let awardsChanged = false;
+  for (const achievement of ACHIEVEMENTS) {
+    if (!awards[achievement.id] && stats[achievement.metric] >= achievement.target) {
+      awards[achievement.id] = now;
+      awardsChanged = true;
+    }
+  }
+  if (awardsChanged) saveDemo(db);
+  const achievements = ACHIEVEMENTS.map((achievement) => ({
+    id: achievement.id,
+    progress: awards[achievement.id]
+      ? Math.max(achievement.target, stats[achievement.metric])
+      : stats[achievement.metric],
+    earnedAt: awards[achievement.id] ?? null,
+  }));
+  return { achievements, achievementStats: stats, sportsProgress: sportsProgress(played, now) };
+}
+
+export function demoPlayerProfile(userId) {
+  if (!DEMO_PROFILES[userId]) throw new Error('Этот игрок ещё не открыл приложение.');
+  const now = Date.now();
+  const db = loadDemo(today(now));
+  return {
+    profile: { ...person(db, userId), isSelf: userId === SELF, progressVisible: true },
+    ...demoSportSummary(db, userId, now),
+  };
+}
+
 function readState(db, date, currentDate, now) {
+  const summary = demoSportSummary(db, SELF, now);
   const playedDates = db.bookings.filter(({ playedBy }) => playedBy.includes(SELF)).map(({ date }) => date);
   const week = weekStart(currentDate);
   const profile = {
@@ -214,6 +261,7 @@ function readState(db, date, currentDate, now) {
     profileComplete: Boolean(db.profile.firstName && db.profile.lastName),
     streak: weeklyStreak(playedDates, currentDate),
     playedThisWeek: playedDates.some((date) => date >= week && date <= currentDate),
+    showSportsProgress: db.profile.showSportsProgress !== false,
   };
   const bookings = db.bookings.filter((booking) => booking.date === date).sort(sortByDateThenStart);
   const mine = db.bookings.filter((booking) => canPlay(booking)).sort(sortByDateThenStart);
@@ -240,6 +288,7 @@ function readState(db, date, currentDate, now) {
     .slice(0, 4)
     .map((booking) => visibleBooking(db, booking));
   return {
+    ...summary,
     profile,
     bookings: bookings.map((booking) => visibleBooking(db, booking)),
     friends,
@@ -285,6 +334,9 @@ function mutate(db, date, action, data, now) {
       }
       const interval = { date, startMinute, endMinute };
       requireUpcoming(interval, now);
+      const activeCount = db.bookings.filter((booking) =>
+        booking.hostId === SELF && timeAt(booking.date, booking.endMinute) > now).length;
+      if (activeCount >= MAX_ACTIVE_BOOKINGS) throw new Error('Можно держать не более трёх активных броней. Отмени одну из своих предстоящих броней.');
       if (db.bookings.some((booking) => booking.venueId === venueId && overlaps(booking, interval))) {
         throw new Error('Площадка уже занята в это время.');
       }
@@ -398,8 +450,10 @@ function mutate(db, date, action, data, now) {
         throw new Error('Выбери команду из списка.');
       }
       if (data.reminders !== undefined && typeof data.reminders !== 'boolean') throw new Error('Проверь настройку напоминаний.');
+      if (data.showSportsProgress !== undefined && typeof data.showSportsProgress !== 'boolean') throw new Error('Проверь видимость прогресса.');
       if (data.team !== undefined) db.profile.team = data.team;
       if (data.reminders !== undefined) db.profile.reminders = data.reminders;
+      if (data.showSportsProgress !== undefined) db.profile.showSportsProgress = data.showSportsProgress;
       return;
     }
     default:
