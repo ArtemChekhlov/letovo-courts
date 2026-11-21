@@ -5,9 +5,9 @@ const aiFormats = new Set(["casual", "competitive"]), aiSkills = new Set(["any",
 const aiFail = (message) => { throw new Error(message); };
 const aiClean = (value, max) => typeof value === "string" ? value.trim().slice(0, max) : "";
 function aiRequestBudget(deadline) {
-  const remaining = deadline == null ? 45_000 : deadline - Date.now();
+  const remaining = deadline == null ? 60_000 : deadline - Date.now();
   if (remaining <= 0) aiFail("Не удалось закончить запрос вовремя. Попробуй ещё раз или напиши короче.");
-  return Math.min(45_000, remaining);
+  return Math.min(60_000, remaining);
 }
 function aiDate(value) {
   if (value == null || value === "") return null;

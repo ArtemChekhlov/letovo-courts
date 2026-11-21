@@ -121,6 +121,6 @@ plan={intent:'chat',reply:'Повтор создаёт новую игру.'};
 let settled=false;const background=[];
 const pendingResponse=worker.fetch(new Request('https://fixture.invalid/api/telegram',{method:'POST',headers:{'content-type':'application/json','X-Telegram-Bot-Api-Secret-Token':env.TELEGRAM_WEBHOOK_SECRET},body:JSON.stringify({update_id:sequence++,message:message('Как устроен повтор игры?')})}),env,{waitUntil:job=>background.push(job)}).then(result=>{settled=true;return result;});
 await modelStarted;assert.equal(settled,false,'Do not detach the planner into a 30-second background task');
-releaseModel();assert.equal((await pendingResponse).status,204);assert.equal(background.length,0);globalThis.fetch=priorFetch;
+releaseModel();assert.equal((await pendingResponse).status,204);assert.equal(background.length,1,'The same job also survives a client disconnect');await background[0];globalThis.fetch=priorFetch;
 Date.now=realNow;
 console.log('Assistant workflow passed: move/repeat/leave/list through real planner/worker, voice, ambiguous model IDs, confirmation, stale/foreign callbacks, concurrent taps, preserved format and repeat invitations');
