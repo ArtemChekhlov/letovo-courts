@@ -28,7 +28,11 @@
           <span class="profile-avatar" id="profile-avatar" aria-hidden="true">•</span><span class="profile-text"><b id="profile-name">Профиль</b><small id="profile-team">Летово</small></span>
         </button>
       </div>
-      <div class="top-end"><span id="mode" class="mode" hidden><i></i> Демо</span></div>
+      <div class="top-end"><span id="mode" class="mode" hidden><i></i> Демо</span>
+        <button id="notifications-button" class="plain notifications-button" type="button" data-tab="notifications" aria-label="Уведомления" title="Уведомления">
+          <span class="icon" aria-hidden="true">notifications</span><span id="notifications-count" class="notifications-count" aria-hidden="true" hidden></span>
+        </button>
+      </div>
     </div>
   </header>
 
@@ -64,14 +68,6 @@
             </div>
             <div class="map-footer"><span>Сдвигай карту · нажми на площадку</span></div>
           </div>
-          <div class="map-legend" aria-label="Цвета площадок">
-            <span><i style="--court-color:#f5a15c"></i>Баскетбол</span>
-            <span><i style="--court-color:#f7d750"></i>Теннис</span>
-            <span><i style="--court-color:#6fd7ef"></i>Волейбол</span>
-            <span><i style="--court-color:#acd84b"></i>Стадион</span>
-            <span><i style="--court-color:#eb78b2"></i>Турники</span>
-          </div>
-          <div class="venue-strip" id="venue-strip" aria-label="Все площадки"></div>
         </div>
         <button type="button" class="drawer-backdrop" data-action="close-schedule" tabindex="-1" aria-label="Закрыть расписание"></button>
         <aside class="schedule-card" id="schedule-card" aria-labelledby="schedule-title">
@@ -103,6 +99,12 @@
     <section id="view-friends" class="stack-view" aria-labelledby="friends-title" hidden>
       <div class="page-heading"><div><h1 id="friends-title">Друзья</h1></div></div><div id="friends-content" class="stack"></div>
     </section>
+    <section id="view-notifications" class="stack-view" aria-labelledby="notifications-title" hidden>
+      <div class="page-heading"><div><h1 id="notifications-title">Уведомления</h1><p id="notifications-summary" class="notifications-summary" role="status"></p></div>
+        <button class="plain notifications-refresh" type="button" data-action="retry" aria-label="Обновить уведомления">Обновить</button>
+      </div>
+      <div id="notifications-content" class="stack"></div>
+    </section>
     <section id="view-settings" class="stack-view" aria-labelledby="settings-title" hidden>
       <div class="page-heading"><div><h1 id="settings-title">Настройки</h1></div></div><div id="settings-content" class="stack"></div>
     </section>
@@ -111,8 +113,8 @@
   <div class="dock-wrap" data-sheet-background>
     <nav class="dock" aria-label="Главное меню">
       <button type="button" data-tab="map" class="dock-button" aria-current="page"><span class="icon" aria-hidden="true">map</span>Карта</button>
-      <button type="button" data-tab="mine" class="dock-button"><span class="icon" aria-hidden="true">event_available</span>Мои брони<i id="mine-dot" hidden></i></button>
-      <button type="button" data-tab="friends" class="dock-button"><span class="icon" aria-hidden="true">group</span>Друзья<i id="friends-dot" hidden></i></button>
+      <button type="button" data-tab="mine" class="dock-button"><span class="icon" aria-hidden="true">event_available</span>Мои брони</button>
+      <button type="button" data-tab="friends" class="dock-button"><span class="icon" aria-hidden="true">group</span>Друзья</button>
       <button type="button" data-tab="settings" class="dock-button"><span class="icon" aria-hidden="true">settings</span>Настройки</button>
     </nav>
   </div>

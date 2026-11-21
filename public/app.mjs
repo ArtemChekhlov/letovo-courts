@@ -3,12 +3,12 @@ import { demoBooking, demoPlayerProfile, demoRequest, demoWatch } from './demo.m
 import { ACHIEVEMENTS, BOOKING_EXTENSION_MINUTES, CLOSE_MINUTE, MAX_ACTIVE_BOOKINGS, MAX_VENUE_WATCHES, MINUTE_MS, OPEN_MINUTE, TEAMS, TIME_ZONE, VENUES, bookingDurationLimit, bookingPreferences, findWatchWindow, isDateKey, moveDate, timeAt, today } from './domain.mjs';
 import { mountGameSearch } from './search.mjs';
 import { drawProgressWheel } from './progress-wheel.mjs';
-import { SCHOOL_BETA_REASONS, readSchoolDrafts, saveSchoolDraft, removeSchoolDraft } from './school-beta.mjs';
+import { pendingNotifications } from './notifications.mjs';
 
 const telegram = window.Telegram?.WebApp;
 const isDemo = !telegram?.initData && (!telegram?.platform || telegram.platform === 'unknown');
 const venueIcons = Object.fromEntries(VENUES.map((place) => [place.id, place.icon]));
-const tabNames = ['map', 'mine', 'friends', 'settings'];
+const tabNames = ['map', 'mine', 'friends', 'notifications', 'settings'];
 const $ = (id) => document.getElementById(id);
 const appDialog = $('dialog');
 const schedule = $('schedule-card');
@@ -238,9 +238,10 @@ function renderProfile() {
   $('profile-team').textContent = [telegramHandle(profile) !== profile.name ? telegramHandle(profile) : '', team?.name ?? 'Летово'].filter(Boolean).join(' · ');
   $('streak-count').textContent = profile.streak;
   $('streak-unit').textContent = plural(profile.streak, ['неделя', 'недели', 'недель']);
-  $('mine-dot').hidden = state.requests.length === 0 && !(state.waitlist ?? []).some((booking) =>
-    booking.myWaitlist.status === 'offered' && booking.myWaitlist.expiresAt > Date.now());
-  $('friends-dot').hidden = !state.friends.some((person) => person.status === 'incoming');
+  const count = pendingNotifications(state).length;
+  $('notifications-count').hidden = !count;
+  $('notifications-count').textContent = count > 99 ? '99+' : String(count);
+  $('notifications-button').setAttribute('aria-label', count ? `Уведомления · ждут ответа: ${count}` : 'Уведомления');
 }
 
 function renderMap() {
@@ -452,6 +453,50 @@ function renderFriends() {
   }
 }
 
+function renderNotifications() {
+  const items = pendingNotifications(state);
+  $('notifications-summary').textContent = items.length
+    ? `${items.length} ${plural(items.length, ['действие ждёт', 'действия ждут', 'действий ждут'])} твоего ответа`
+    : 'Всё разобрано. Новые запросы появятся здесь.';
+  const markup = items.map((item) => {
+    let heading, kind, content, actions;
+    if (item.type === 'friend') {
+      heading = 'Запрос в друзья'; kind = 'group';
+      content = personMarkup(item.person);
+      actions = `<button class="action" type="button" data-action="accept-friend" data-id="${esc(item.person.id)}">Принять</button><button class="secondary" type="button" data-action="reject-friend" data-id="${esc(item.person.id)}">Отклонить</button>`;
+    } else {
+      const game = item.game ?? item.request;
+      const id = esc(game.id);
+      const title = esc(venueFor(game.venueId).name);
+      const context = `<p class="notification-context">${title} · ${dateLine(game)}</p>`;
+      if (item.type === 'join') {
+        heading = 'Хочет в твою игру'; kind = 'groups';
+        content = personMarkup(game.person) + context;
+        actions = `<button class="action" type="button" data-action="accept-join" data-id="${id}">Принять</button><button class="secondary" type="button" data-action="reject-join" data-id="${id}">Отклонить</button>`;
+      } else if (item.type === 'waitlist') {
+        heading = 'Для тебя освободилось место'; kind = 'timer';
+        content = `${context}<p class="notification-deadline">Ответь до ${moscowTime.format(game.myWaitlist.expiresAt)} МСК. После этого место предложат следующему.</p>`;
+        actions = waitlistActions(game);
+      } else if (item.type === 'attendance') {
+        heading = game.revision > 0 ? 'Новое время — будешь?' : 'Подтверди участие'; kind = 'event_available';
+        content = `${context}<p class="hint">${game.revision > 0 ? 'Игра перенесена. Нужен новый ответ на актуальное время.' : game.relation === 'mine' ? 'Ты организатор. Подтверди, что будешь играть.' : 'Дай организатору знать, что придёшь на игру.'}</p>`;
+        actions = `<button class="action" type="button" data-action="confirm-attendance" data-id="${id}" data-revision="${game.revision ?? 0}">Буду</button>${game.relation === 'mine' ? '' : `<button class="secondary" type="button" data-action="ask-decline-attendance" data-id="${id}" data-revision="${game.revision ?? 0}">Не смогу</button>`}`;
+      }
+      actions += `<button class="quiet-button" type="button" data-action="open-game" data-id="${esc(game.bookingId ?? game.id)}">Подробнее об игре</button>`;
+    }
+    return `<article class="panel notification-card${item.type === 'waitlist' ? ' notification-urgent' : ''}" data-notification-key="${esc(item.key)}"><h2>${icon(kind)}${heading}</h2>${content}<div class="notification-actions">${actions}</div></article>`;
+  }).join('') || `<section class="panel notifications-empty">${icon('check')}<h2>Ответов не ждут</h2><p class="hint">Здесь соберутся заявки на игры, запросы в друзья, подтверждения участия и предложения из листа ожидания.</p><button class="secondary" type="button" data-tab="map">К карте</button></section>`;
+  const container = $('notifications-content');
+  if (container.innerHTML === markup) return;
+  const focused = container.contains(document.activeElement) ? document.activeElement.dataset : null;
+  container.innerHTML = markup;
+  if (focused) {
+    const next = [...container.querySelectorAll('button')].find((button) => button.dataset.action === focused.action && button.dataset.id === focused.id)
+      ?? container.querySelector('button');
+    next?.focus({ preventScroll: true });
+  }
+}
+
 function renderSettings() {
   const profile = state.profile;
   if (!profile) return;
@@ -461,29 +506,20 @@ function renderSettings() {
   const remindersHint = isDemo
     ? 'Демо. Сообщения не отправляются.'
     : remindersAvailable ? 'Бот напомнит за 30 минут, попросит подтвердить участие и сообщит организатору, если состав не собран.' : 'Бот пока не отправляет напоминания.';
-  const botSettings = isDemo || !state.botAvailable ? '' : `<section class="panel">
-    <div class="row"><div><h2>Заявки в Telegram</h2>
-      <p class="hint">Бот пришлёт заявки на твои игры и ответы организаторов.</p></div>
-      ${botWriteAccess ? '' : '<button class="secondary" type="button" data-action="allow-bot">Разрешить</button>'}</div>
-  </section>`;
   $('settings-content').innerHTML = `<section class="panel">
     <h2>Профиль</h2>
     <div class="row">
       ${personMarkup(profile, profile.username || isDemo ? '' : `Telegram ID · ${profile.id}`)}
       <button class="secondary profile-edit" type="button" data-action="edit-profile">${profile.profileComplete ? 'Изменить имя' : 'Указать имя'}</button>
     </div>
-  </section>${sportsProgressPanel()}${achievementsPanel()}${botSettings}<section class="panel">
+  </section>${sportsProgressPanel()}${achievementsPanel()}<section class="panel">
     <h2>Команды Летово</h2>
     <p class="hint">Укажи свою команду. Её название и цвет рамки будут видны в профиле и открытых играх.</p>
     <div class="team-options">${choices.join('')}<button type="button" data-action="team" data-id="" aria-pressed="${!hasTeam}">Без команды</button></div>
   </section><section class="panel">
     <div class="row"><div><h2>Напоминания в Telegram</h2><p class="hint" id="reminders-hint">${remindersHint}</p></div>
     <button class="toggle" type="button" role="switch" aria-label="Напоминания в Telegram" aria-describedby="reminders-hint" aria-checked="${remindersAvailable && Boolean(profile.reminders)}" data-action="reminders" ${remindersAvailable ? '' : 'disabled'}></button></div>
-  </section><section class="panel"><div class="row"><div><h2>Недельная серия</h2><p class="hint">${profile.playedThisWeek ? 'Игра на этой неделе отмечена.' : 'Отметь завершённую игру, чтобы продолжить серию.'}</p></div>
-    <button class="secondary" data-action="streak">${icon('local_fire_department')} ${profile.streak}</button></div></section>
-  <section class="panel school-beta-panel"><div class="row"><h2>Школьное расписание</h2><span class="beta-label">Бета · неактивна</span></div>
-    <p class="hint">Заготовка для уроков, тренировок и закрытия площадок. Черновики не занимают время в расписании.</p>
-    <button type="button" class="secondary" data-action="school-beta">Посмотреть бету</button></section>
+  </section>
   ${isDemo ? '<a class="action telegram-launch" href="https://t.me/LetovoSportBot?startapp">Открыть в Telegram</a>' : ''}`;
   if (state.sportsProgress) drawProgressWheel($('sports-wheel-summary'), state.sportsProgress);
 }
@@ -637,6 +673,7 @@ function renderAll(options) {
   gameSearch.render();
   if (tab === 'mine') renderMine();
   if (tab === 'friends') renderFriends();
+  if (tab === 'notifications') renderNotifications();
   if (tab === 'settings') renderSettings();
   scheduleGameRefresh();
 }
@@ -646,16 +683,19 @@ function scheduleGameRefresh() {
   const now = Date.now();
   const hasWaitlist = state.waitlist?.length > 0;
   const hasWatches = (state.watches ?? []).some((watch) => watch.status === 'active');
+  const refreshInbox = tab === 'notifications';
   const deadlines = (state.waitlist ?? []).map((booking) => booking.myWaitlist.expiresAt);
   const gameChanges = state.mine.flatMap((booking) => [startsAt(booking), startsAt(booking) + MINUTE_MS, endsAt(booking) - 15 * MINUTE_MS, endsAt(booking)]);
-  const next = Math.min(hasWaitlist || hasWatches ? now + 30_000 : Infinity, ...[...deadlines, ...gameChanges].filter((time) => time > now));
+  const next = Math.min(hasWaitlist || hasWatches || refreshInbox ? now + 30_000 : Infinity, ...[...deadlines, ...gameChanges].filter((time) => time > now));
   if (!Number.isFinite(next)) return;
   gameRefreshTimer = setTimeout(() => {
     if (document.visibilityState !== 'visible') return;
-    if ((hasWaitlist || hasWatches) && !pending) void loadDay();
+    if ((hasWaitlist || hasWatches || refreshInbox) && !pending) void loadDay();
     else {
+      renderProfile();
       renderNextGame();
       if (tab === 'mine' && !pending) renderMine();
+      if (tab === 'notifications' && !pending) renderNotifications();
       if (appDialog.open && dialogState?.bookingId && !pending) showBooking(dialogState.bookingId);
       scheduleGameRefresh();
     }
@@ -680,13 +720,18 @@ function setTab(next) {
   tab = next;
   closeSchedule(false);
   for (const name of tabNames) $(`view-${name}`).hidden = name !== tab;
-  for (const button of document.querySelectorAll('.dock [data-tab]')) {
+  for (const button of document.querySelectorAll('.dock [data-tab], #notifications-button')) {
     if (button.dataset.tab === tab) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   }
   if (tab === 'mine') renderMine();
   if (tab === 'friends') renderFriends();
+  if (tab === 'notifications') {
+    renderNotifications();
+    if (!pending) void loadDay();
+  }
   if (tab === 'settings') renderSettings();
+  scheduleGameRefresh();
   window.scrollTo({ top: 0, behavior: 'instant' });
   resetBackButton();
 }
@@ -773,7 +818,6 @@ function openDialog(markup, details = null) {
   dialogState = details;
   appDialog.classList.toggle('achievements-dialog', Boolean(details?.achievements));
   appDialog.classList.toggle('sports-dialog', Boolean(details?.sportsProgress));
-  appDialog.classList.toggle('school-beta-dialog', Boolean(details?.schoolBeta));
   $('dialog-content').innerHTML = markup;
   appDialog.scrollTop = 0;
   if (!appDialog.open) appDialog.showModal();
@@ -1145,21 +1189,6 @@ function showShareGame(id) {
       <button class="secondary" type="button" data-action="copy-invite">Скопировать ссылку</button></div>`, { shareGame: id });
 }
 
-function showSchoolBeta() {
-  const drafts = readSchoolDrafts();
-  openDialog(`${dialogHead('Школьное расписание · бета')}
-    <div class="beta-notice"><strong>Пока неактивно</strong><p>Можно подготовить черновики уроков, тренировок и закрытия площадок. Они сохраняются только в этом браузере, не меняют брони и не отправляют уведомлений.</p></div>
-    <form id="school-beta-form" class="booking-time-form" novalidate>
-      <label>Площадка<select name="venueId">${VENUES.map((place) => `<option value="${place.id}">${esc(place.name)}</option>`).join('')}</select></label>
-      <label>Дата<input name="date" type="date" required min="${today()}" max="${moveDate(today(), 14)}" value="${moveDate(today(), 1)}"></label>
-      <div class="time-fields"><label>Начало<input name="start" type="time" step="60" value="10:00" required></label><label>Конец<input name="end" type="time" step="60" value="11:00" required></label></div>
-      <label>Причина<select name="reason">${SCHOOL_BETA_REASONS.map((reason) => `<option value="${reason.id}">${reason.name}</option>`).join('')}</select></label>
-      <label>Название, необязательно<input name="title" type="text" maxlength="80" placeholder="Например, школьная тренировка"></label>
-      <p id="dialog-error" class="dialog-error" role="alert" hidden></p><button class="action" type="submit">Сохранить черновик</button>
-    </form>
-    <section class="school-drafts"><h3>Черновики · ${drafts.length}</h3>${drafts.length ? drafts.map((draft) => `<article><strong>${esc(draft.title || SCHOOL_BETA_REASONS.find((item) => item.id === draft.reason)?.name)}</strong><p>${esc(venueFor(draft.venueId).name)} · ${dateLine(draft)}</p><span>Не опубликован</span><button class="secondary" type="button" data-action="remove-school-draft" data-id="${esc(draft.id)}">Удалить черновик</button></article>`).join('') : '<p class="dialog-p">Черновиков пока нет.</p>'}</section>`, { schoolBeta: true });
-}
-
 function showBooking(id) {
   if (stateDate !== date) return;
   const booking = state.bookings.find((item) => item.id === id);
@@ -1251,7 +1280,7 @@ async function act(action, data, success, requestedDate = date) {
   syncTelegramSubmit();
   const version = ++loadNumber;
   const previousAwards = new Set((state.achievements ?? []).filter((item) => item.earnedAt).map((item) => item.id));
-  const disabled = [...document.querySelectorAll('button:not(:disabled)')].filter((button) => button.closest('dialog, #mine-content, #friends-content, #settings-content, #game-search'));
+  const disabled = [...document.querySelectorAll('button:not(:disabled)')].filter((button) => button.closest('dialog, #mine-content, #friends-content, #notifications-content, #settings-content, #game-search'));
   disabled.forEach((button) => { button.disabled = true; });
   try {
     const result = await request({ action, data, date: requestedDate });
@@ -1397,8 +1426,6 @@ document.addEventListener('click', (event) => {
       openDialog(`${dialogHead('Продлить игру?')}<p class="dialog-p">Добавим ${BOOKING_EXTENSION_MINUTES} минут, если площадка и участники свободны. Продление доступно один раз.</p><button class="action" type="button" data-action="extend-game" data-id="${esc(id)}">Продлить на ${BOOKING_EXTENSION_MINUTES} минут</button>`);
       break;
     case 'extend-game': void act('extend', { bookingId: id }, 'Игра продлена на 30 минут'); break;
-    case 'school-beta': showSchoolBeta(); break;
-    case 'remove-school-draft': removeSchoolDraft(id); showSchoolBeta(); break;
     case 'player-profile': void showPlayerProfile(id); break;
     case 'progress-visibility':
       void act('settings', { showSportsProgress: state.profile.showSportsProgress === false }, 'Видимость прогресса обновлена');
@@ -1442,12 +1469,6 @@ document.addEventListener('click', (event) => {
     case 'played': void act('played', { bookingId: id }, 'Игра отмечена'); break;
     case 'team': void act('settings', { team: id }); break;
     case 'edit-profile': showProfileForm(); break;
-    case 'allow-bot':
-      allowBot(() => {
-        renderSettings();
-        message('Бот сможет присылать заявки и ответы');
-      });
-      break;
     case 'allow-waitlist-bot':
       allowBot(() => {
         if (tab === 'mine') renderMine();
@@ -1500,17 +1521,6 @@ document.addEventListener('submit', (event) => {
     }
     const submit = () => void act('watchVenue', data, 'Подписка создана. Проверяем свободное время.', data.date);
     if (isDemo || botWriteAccess) submit(); else allowBot(submit);
-    return;
-  }
-  if (event.target.id === 'school-beta-form') {
-    event.preventDefault();
-    const fields = new FormData(event.target);
-    try {
-      saveSchoolDraft({ venueId: fields.get('venueId'), date: fields.get('date'), reason: fields.get('reason'),
-        title: fields.get('title'), startMinute: readMinute(fields.get('start')), endMinute: readMinute(fields.get('end')) });
-      showSchoolBeta();
-      message('Черновик сохранён. Расписание не изменено.');
-    } catch (error) { showDialogError(error.message); }
     return;
   }
   if (event.target.id === 'profile-name-form') {
@@ -1589,7 +1599,6 @@ $('pins').innerHTML = VENUES.map((place) => {
   return `<button type="button" class="pin" data-venue="${place.id}" style="left:${point.x * 100}%;top:${point.y * 100}%;--court-color:${place.color}" aria-label="${esc(place.name)}">
     <span class="pin-icon">${icon(place.icon)}</span><span class="pin-name">${esc(place.shortName)}</span></button>`;
 }).join('');
-$('venue-strip').innerHTML = VENUES.map((place) => `<button type="button" class="venue-button" data-venue="${place.id}" style="--court-color:${place.color}">${icon(place.icon)}${esc(place.shortName)}</button>`).join('');
 $('venue-count').textContent = `${VENUES.length} ${plural(VENUES.length, ['площадка', 'площадки', 'площадок'])}`;
 $('mode').hidden = !isDemo;
 const mapViewport = $('map-viewport');

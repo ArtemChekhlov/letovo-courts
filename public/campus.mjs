@@ -127,39 +127,47 @@ function drawParking(ctx) {
   rect(ctx, 871, 80, 52, 34, 2, '#e7e9da', '#a4b09a', 1.5);
 }
 
-function building(ctx, outline, detailing = '') {
+function building(ctx, outline, roof = '#f2eee1') {
   ctx.save();
-  ctx.translate(4, 7);
-  path(ctx, outline, '#3e5c4240');
+  ctx.translate(3, 5);
+  path(ctx, outline, '#35533c26');
   ctx.restore();
-  path(ctx, outline, '#f3f4e9', '#96a493', 1.8);
-  if (detailing) path(ctx, detailing, null, '#7f9290', 7);
+  path(ctx, outline, roof, '#a4ad98', 1.5);
+  // A fine inset parapet follows the actual silhouette, without rooftop symbols.
+  ctx.save();
+  ctx.clip(new Path2D(outline));
+  path(ctx, outline, null, '#fffdf3', 5);
+  ctx.restore();
+  path(ctx, outline, null, '#a4ad98', 1.2);
 }
 
 function drawBuildings(ctx) {
-  // The gym is left of the main building; its long wing points downward.
-  building(ctx, 'M571 157L626 174L672 168L715 180L756 208L818 222L838 246L786 302L751 323L757 374L710 398L680 384L676 322L603 308L531 277Z',
-    'M623 185L607 279L682 291L705 317L711 377M686 188L719 210L710 239L680 258L654 241L665 209M732 228L756 249L795 242M747 273L771 274');
-  path(ctx, 'M573 173L619 188L589 285L542 268Z', '#fcfbef', '#a3ae9a', 1.8);
-  path(ctx, 'M628 188L661 181L650 227L620 268L609 265Z', '#b5c9c2', '#90aaa1', 1.4);
-  path(ctx, 'M685 193L708 209L701 229L680 241L662 231L670 210Z', '#c9dcc2', '#93aa95', 1.3);
-  path(ctx, 'M761 244L783 253L799 241L781 233Z', '#bad1bd', '#97ac96', 1.2);
-  path(ctx, 'M618 280L680 293L700 311M710 322L712 372', null, '#dbe3dc', 2);
-  building(ctx, 'M277 214L300 225L280 279L255 307L238 293L255 249Z', 'M281 229L266 272L251 291');
-  building(ctx, 'M359 190L387 195L385 248L378 284L352 284L354 244Z', 'M370 207L368 269');
-  building(ctx, 'M437 166L461 183L476 246L451 267L433 226L426 191Z', 'M444 187L451 223L460 249');
-  building(ctx, 'M865 276L908 289L898 355L839 392L813 374L850 341Z', 'M879 296L879 341L836 372');
-  building(ctx, 'M1018 308L1043 329L996 371L985 438L961 451L956 359Z', 'M1024 327L973 367L972 423');
-  building(ctx, 'M651 413L699 431L726 469L748 517L719 545L692 493L644 476L625 450Z', 'M651 432L685 446L704 474L722 521');
-  building(ctx, 'M839 429L895 446L890 470L856 468L802 507L779 487Z', 'M840 447L872 454M841 461L801 491');
-  building(ctx, 'M1192 302L1240 307L1257 341L1215 377L1187 401L1179 429L1139 469L1088 493L1065 476L1119 439L1138 402L1146 375Z',
-    'M1195 323L1226 324L1233 337L1190 371L1162 394L1162 424L1123 458L1091 478');
+  // Original, simplified three-wing outline, checked against the architects' site
+  // plan (ATRIUM / Atelier PRO) and positioned using the user's campus reference.
+  // The west sports hall, northeast classrooms and southern wing meet at an
+  // enclosed atrium; there is no open courtyard or equipment drawn on the roof.
+  const school = 'M566 174L625 195L643 177Q647 173 652 175L711 205Q730 216 744 236L810 207Q814 205 817 209L834 231Q836 234 832 237L771 285Q760 295 758 312L746 393L697 392L695 321Q694 307 678 304L605 298Q578 292 554 283L532 274Z';
+  building(ctx, school, '#d8deda');
+  // Broad, quiet roof planes make the three wings readable at phone scale.
+  path(ctx, 'M569 179L620 198L590 282L538 271Z', '#f8f4e8', '#b0b4a1', 1);
+  path(ctx, 'M649 181L707 210Q725 221 734 240L700 267L617 285L600 281L629 200Z', '#e8e9e0');
+  path(ctx, 'M744 243L812 212L828 233L765 283Q750 296 748 312L738 385L704 385L702 319Q701 300 680 297L626 291L701 276Z', '#f5f1e5');
+  // Roof junctions are thin, continuous architectural seams.
+  path(ctx, 'M624 199L596 283M737 244L702 274L681 297', null, '#b3beb4', 1.2);
+  building(ctx, 'M277 214L300 225L280 279L255 307L238 293L255 249Z');
+  building(ctx, 'M359 190L387 195L385 248L378 284L352 284L354 244Z');
+  building(ctx, 'M437 166L461 183L476 246L451 267L433 226L426 191Z');
+  building(ctx, 'M865 276L908 289L898 355L839 392L813 374L850 341Z');
+  building(ctx, 'M1018 308L1043 329L996 371L985 438L961 451L956 359Z');
+  building(ctx, 'M651 413L699 431L726 469L748 517L719 545L692 493L644 476L625 450Z');
+  building(ctx, 'M839 429L895 446L890 470L856 468L802 507L779 487Z');
+  building(ctx, 'M1192 302L1240 307L1257 341L1215 377L1187 401L1179 429L1139 469L1088 493L1065 476L1119 439L1138 402L1146 375Z');
   ctx.save();
   ctx.translate(437, 306);
   ctx.rotate(-0.09);
-  rect(ctx, -39, -24, 78, 48, 3, '#87abc0', '#5c8195', 2);
-  rect(ctx, -33, -18, 66, 36, 0, '#9abdd1', '#d6e9e8');
-  path(ctx, 'M0-18V18M-33 0H33M-22-18V18M22-18V18', null, '#cce1e2', 1.1);
+  rect(ctx, -39, -24, 78, 48, 3, '#9db8bc', '#7f9c9b', 1.5);
+  rect(ctx, -34, -19, 68, 38, 1, '#bdd0cd', '#dce6db');
+  path(ctx, 'M0-19V19', null, '#e3ebe0', 1);
   ctx.restore();
   // Covered stands follow the upper long edge of the stadium.
   ctx.save();
@@ -167,7 +175,7 @@ function drawBuildings(ctx) {
   ctx.rotate(-0.32);
   rect(ctx, -54, -17, 108, 26, 3, '#758e85', '#627a70', 1.8);
   rect(ctx, -54, -19, 108, 14, 2, '#a9b9b1', '#80978a', 1.5);
-  path(ctx, 'M-50-8H50M-40-18V5M-20-18V5M0-18V5M20-18V5M40-18V5', null, '#dbe4d6', 1);
+  path(ctx, 'M-50-8H50', null, '#dbe4d6', 1);
   ctx.restore();
 }
 

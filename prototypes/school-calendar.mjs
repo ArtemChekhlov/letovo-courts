@@ -1,4 +1,4 @@
-import { CLOSE_MINUTE, OPEN_MINUTE, VENUES, isDateKey, moveDate, today } from './domain.mjs';
+import { CLOSE_MINUTE, OPEN_MINUTE, VENUES, isDateKey, moveDate, today } from '../public/domain.mjs';
 
 // This prototype has no server mutation or activation switch.
 // School staff authorization and real notifications must be added before enabling it.

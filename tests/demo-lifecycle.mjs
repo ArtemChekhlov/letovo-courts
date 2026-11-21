@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {demoBooking, demoRequest, demoWatch} from '../public/demo.mjs';
 import {today, moveDate} from '../public/domain.mjs';
-import {SCHOOL_RESERVATIONS_ENABLED, saveSchoolDraft, readSchoolDrafts, removeSchoolDraft} from '../public/school-beta.mjs';
+import {SCHOOL_RESERVATIONS_ENABLED, saveSchoolDraft, readSchoolDrafts, removeSchoolDraft} from '../prototypes/school-calendar.mjs';
 const storage=new Map();
 globalThis.localStorage={getItem:key=>storage.get(key)??null,setItem:(key,value)=>storage.set(key,value)};
 const key='letovo-courts-demo-v1';
