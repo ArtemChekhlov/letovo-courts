@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {demoBooking, demoRequest} from '../public/demo.mjs';
+import {demoBooking, demoRequest, demoWatch} from '../public/demo.mjs';
 import {today, moveDate} from '../public/domain.mjs';
 import {SCHOOL_RESERVATIONS_ENABLED, saveSchoolDraft, readSchoolDrafts, removeSchoolDraft} from '../public/school-beta.mjs';
 const storage=new Map();
@@ -33,5 +33,18 @@ assert.equal(SCHOOL_RESERVATIONS_ENABLED,false);
 saveSchoolDraft({venueId:'tennis-1',date:tomorrow,startMinute:600,endMinute:660,reason:'lesson',title:'Тестовый урок'});
 assert.equal(readSchoolDrafts().length,1);assert.deepEqual(JSON.parse(storage.get(key)).bookings,before);
 removeSchoolDraft(readSchoolDrafts()[0].id);assert.equal(readSchoolDrafts().length,0);
+
+seed([fixture('moving','100',tomorrow,600,660,{requests:[{id:'accepted',userId:'101',status:'accepted'}],confirmations:['100','101'],revision:0})]);
+state=demoRequest({action:'reschedule',data:{bookingId:'moving',date:moveDate(tomorrow,1),startMinute:700,endMinute:760,revision:0}});
+assert.equal(state.mine[0].revision,1);assert.equal(state.mine[0].participantCount,2);assert.equal(state.mine[0].confirmedCount,0);
+assert.throws(()=>demoRequest({action:'confirmAttendance',data:{bookingId:'moving',attending:true,revision:0}}),/изменилось/);
+state=demoRequest({action:'confirmAttendance',data:{bookingId:'moving',attending:true,revision:1}});assert.equal(state.mine[0].confirmedCount,1);
+seed([fixture('occupied','104',tomorrow,600,660)]);
+state=demoRequest({action:'watchVenue',data:{venueId:'tennis-1',date:tomorrow,startMinute:600,endMinute:720,minDuration:60}});
+assert.equal(state.watches[0].status,'notified');assert.deepEqual(state.watches[0].offer,{startMinute:660,endMinute:720});
+assert.equal(JSON.parse(storage.get(key)).bookings.length,1);assert.equal(demoWatch(state.watches[0].id).watch.status,'notified');
+demoRequest({action:'removeWatch',data:{watchId:state.watches[0].id}});assert.equal(demoRequest().watches.length,0);
+state=demoRequest({date:tomorrow,action:'book',data:{venueId:'tennis-2',startMinute:800,endMinute:845,maxParticipants:6,minParticipants:2,visibility:'open',audience:'friends'}});
+assert.deepEqual(state.profile.bookingPreferences,{duration:45,maxParticipants:6,minParticipants:2,audience:'friends',visibility:'open'});
 Date.now=realNow;
 console.log('Demo lifecycle passed: legacy data, audience restrictions, confirmations, finish/extend, limits and inactive school beta');

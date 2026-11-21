@@ -1,4 +1,4 @@
-import { ACHIEVEMENTS, BOOKING_EXTENSION_MINUTES, CLOSE_MINUTE, MAX_ACTIVE_BOOKINGS, MINUTE_MS, OPEN_MINUTE, TEAMS, VENUES, achievementStats, bookingDurationLimit, isDateKey, moveDate, sportsProgress, timeAt, today, weeklyStreak, weekStart } from './domain.mjs';
+import { ACHIEVEMENTS, BOOKING_EXTENSION_MINUTES, CLOSE_MINUTE, MAX_ACTIVE_BOOKINGS, MAX_VENUE_WATCHES, MINUTE_MS, OPEN_MINUTE, TEAMS, VENUES, achievementStats, bookingDurationLimit, bookingPreferences, findWatchWindow, isDateKey, moveDate, sportsProgress, timeAt, today, weeklyStreak, weekStart } from './domain.mjs';
 
 const STORAGE_KEY = 'letovo-courts-demo-v1';
 const SELF = '100';
@@ -24,7 +24,7 @@ function nextId(db, prefix) {
 function createBooking(db, venueId, date, startMinute, endMinute, visibility, hostId, maxParticipants, audience = 'all', minParticipants = 1) {
   const booking = {
     id: nextId(db, 'booking'), venueId, date, startMinute, endMinute, visibility, hostId, maxParticipants,
-    audience, minParticipants, confirmations: [], requests: [], waitlist: [], playedBy: [],
+    audience, minParticipants, revision: 0, confirmations: [], requests: [], waitlist: [], playedBy: [],
   };
   db.bookings.push(booking);
   return booking;
@@ -40,7 +40,7 @@ function seedDemo(startDate) {
     sequence: 0,
     profile: { ...DEMO_PROFILES[SELF], firstName: '', lastName: '', reminders: true },
     friends: { 101: 'accepted', 102: 'accepted', 103: 'incoming', 105: 'outgoing' },
-    bookings: [],
+    bookings: [], watches: [],
   };
   const examples = [
     ['stadium', 555, 600, 'open', '104', 8, '106'],
@@ -117,7 +117,9 @@ function loadDemo(currentDate) {
       booking.audience ??= 'all';
       booking.minParticipants ??= 1;
       booking.confirmations ??= [];
+      booking.revision ??= 0;
     }
+    saved.watches ??= [];
   } catch {
     // Storage may be disabled by the browser. Keep this tab usable in memory.
   }
@@ -213,6 +215,8 @@ function visibleBooking(db, booking) {
     result.host = person(db, hostId);
     result.participants = acceptedRequests(booking).map(({ userId }) => ({ ...person(db, userId), confirmed: booking.confirmations?.includes(userId) ?? false }));
     result.audience = booking.audience ?? 'all';
+    result.revision = booking.revision ?? 0;
+    result.rescheduledAt = booking.rescheduledAt ?? null;
     result.minParticipants = booking.minParticipants ?? 1;
     result.finishedAt = booking.finishedAt ?? null;
     result.originalEndMinute = booking.originalEndMinute ?? null;
@@ -295,6 +299,26 @@ export function demoBooking(bookingId) {
   return { booking: visibleBooking(db, booking) };
 }
 
+export function demoWatch(id) {
+  const db = loadDemo(today());
+  const watch = (db.watches ?? []).find((item) => item.id === id && timeAt(item.date,item.endMinute) > Date.now());
+  if (!watch) throw new Error('Подписка завершена или недоступна.');
+  return { watch: { ...watch } };
+}
+
+function refreshWatches(db, now) {
+  let changed = false;
+  db.watches ??= [];
+  if (db.bookings.filter((game) => game.hostId === SELF && timeAt(game.date,game.endMinute) > now).length >= MAX_ACTIVE_BOOKINGS) return false;
+  const commitments = db.bookings.filter((game) => canPlay(game)).map((game) => ({ ...game, isHost: game.hostId === SELF }));
+  for (const watch of db.watches) {
+    if (watch.status !== 'active' || timeAt(watch.date,watch.endMinute) <= now) continue;
+    const offer = findWatchWindow(watch, db.bookings, commitments, now);
+    if (offer) { watch.status = 'notified'; watch.offer = offer; changed = true; }
+  }
+  return changed;
+}
+
 function readState(db, date, currentDate, now) {
   const summary = demoSportSummary(db, SELF, now);
   const playedDates = db.bookings.filter(({ playedBy }) => playedBy.includes(SELF)).map(({ date }) => date);
@@ -306,6 +330,7 @@ function readState(db, date, currentDate, now) {
     streak: weeklyStreak(playedDates, currentDate),
     playedThisWeek: playedDates.some((date) => date >= week && date <= currentDate),
     showSportsProgress: db.profile.showSportsProgress !== false,
+    bookingPreferences: bookingPreferences(db.profile.bookingPreferences),
   };
   const bookings = db.bookings.filter((booking) => booking.date === date).sort(sortByDateThenStart);
   const mine = db.bookings.filter((booking) => canPlay(booking)).sort(sortByDateThenStart);
@@ -334,6 +359,7 @@ function readState(db, date, currentDate, now) {
   return {
     ...summary,
     profile,
+    watches: (db.watches ?? []).filter((watch) => timeAt(watch.date,watch.endMinute) > now).slice(-20),
     bookings: bookings.map((booking) => visibleBooking(db, booking)),
     friends,
     friendGames,
@@ -403,8 +429,47 @@ function mutate(db, date, action, data, now) {
       }
       if (right - left > bookingDurationLimit(venueId)) throw new Error('Соседние брони с перерывом до 15 минут считаются вместе. Превышен лимит длительности.');
       createBooking(db, venueId, date, startMinute, endMinute, visibility, SELF, maxParticipants, audience, minParticipants);
+      db.profile.bookingPreferences = { duration: endMinute-startMinute, maxParticipants, minParticipants, audience, visibility };
       return;
     }
+    case 'reschedule': {
+      const booking = requireBooking(db, data.bookingId);
+      if (booking.hostId !== SELF) throw new Error('Перенести игру может только организатор.');
+      requireUpcoming(booking,now);
+      const revision = data.revision ?? 0;
+      if (booking.date === data.date && booking.startMinute === data.startMinute && booking.endMinute === data.endMinute
+        && [revision, revision+1].includes(booking.revision ?? 0)) return;
+      if ((booking.revision ?? 0) !== revision) throw new Error('Игра изменилась. Обнови её перед переносом.');
+      const {startMinute,endMinute} = data;
+      if (!isDateKey(data.date) || data.date < today(now) || data.date > moveDate(today(now),14)
+        || !Number.isInteger(startMinute) || !Number.isInteger(endMinute) || startMinute < OPEN_MINUTE
+        || endMinute > CLOSE_MINUTE || startMinute >= endMinute || endMinute-startMinute > bookingDurationLimit(booking.venueId)
+        || timeAt(data.date,startMinute) <= now) throw new Error('Выбери будущее время в пределах лимита площадки.');
+      const moved = {...booking,date:data.date,startMinute,endMinute};
+      if (db.bookings.some((other) => other.id !== booking.id && other.venueId === booking.venueId && overlaps(other,moved))) throw new Error('Площадка занята в выбранное время.');
+      const players = [booking.hostId,...acceptedRequests(booking).map((request)=>request.userId)];
+      if (players.some((id)=>hasPersonalOverlap(db,moved,id))) throw new Error('У участника есть другая игра в это время.');
+      const neighbors=db.bookings.filter((game)=>game.id!==booking.id && game.hostId===SELF && game.venueId===booking.venueId && game.date===data.date);
+      let left=startMinute,right=endMinute;
+      for(let pass=0;pass<neighbors.length;pass+=1) for(const game of neighbors) if(game.startMinute<=right+15 && game.endMinute>=left-15){left=Math.min(left,game.startMinute);right=Math.max(right,game.endMinute);}
+      if(right-left>bookingDurationLimit(booking.venueId)) throw new Error('Соседние брони превышают лимит длительности.');
+      Object.assign(booking,{date:data.date,startMinute,endMinute,revision:revision+1,rescheduledAt:now,confirmations:[]});
+      booking.waitlist.forEach((entry)=>{delete entry.expiresAt;});
+      return;
+    }
+    case 'watchVenue': {
+      const {venueId,date:watchDate,startMinute,endMinute,minDuration}=data;
+      if(!VENUES.some((venue)=>venue.id===venueId) || !isDateKey(watchDate) || watchDate<today(now) || watchDate>moveDate(today(now),14)
+        || !Number.isInteger(startMinute) || !Number.isInteger(endMinute) || startMinute<OPEN_MINUTE || endMinute>CLOSE_MINUTE
+        || startMinute>=endMinute || timeAt(watchDate,endMinute)<=now || !Number.isInteger(minDuration) || minDuration<1
+        || minDuration>bookingDurationLimit(venueId) || minDuration>endMinute-startMinute) throw new Error('Выбери площадку, дату, окно и подходящую длительность.');
+      db.watches??=[];
+      if(db.watches.some((watch)=>watch.status==='active'&&watch.venueId===venueId&&watch.date===watchDate&&watch.startMinute===startMinute&&watch.endMinute===endMinute&&watch.minDuration===minDuration))return;
+      if(db.watches.filter((watch)=>watch.status==='active'&&timeAt(watch.date,watch.endMinute)>now).length>=MAX_VENUE_WATCHES)throw new Error('До пяти активных подписок одновременно.');
+      db.watches.push({id:nextId(db,'watch'),venueId,date:watchDate,startMinute,endMinute,minDuration,status:'active'});
+      return;
+    }
+    case 'removeWatch': db.watches=(db.watches??[]).filter((watch)=>watch.id!==data.watchId);return;
     case 'finish': {
       const booking = requireBooking(db, data.bookingId);
       if (booking.hostId !== SELF) throw new Error('Завершить игру может только организатор.');
@@ -434,6 +499,7 @@ function mutate(db, date, action, data, now) {
     }
     case 'confirmAttendance': {
       const booking = requireBooking(db, data.bookingId);
+      if ((data.revision ?? 0) !== (booking.revision ?? 0)) throw new Error('Время игры изменилось. Подтверди новое время.');
       if (typeof data.attending !== 'boolean') throw new Error('Выбери: буду или не смогу.');
       requireUpcoming(booking, now);
       if (!canPlay(booking)) {
@@ -494,6 +560,7 @@ function mutate(db, date, action, data, now) {
     }
     case 'confirmWaitlist': {
       const booking = requireBooking(db, data.bookingId);
+      if ((data.revision ?? 0) !== (booking.revision ?? 0)) throw new Error('Время игры изменилось. Обнови предложение.');
       if (booking.requests.some(({ userId, status }) => userId === SELF && status === 'accepted')) return;
       requireAudience(db, booking);
       requireUpcoming(booking, now);
@@ -583,9 +650,11 @@ export function demoRequest({ date, action, data = {} } = {}) {
   }
   const db = loadDemo(currentDate);
   if (refreshWaitlists(db, now)) saveDemo(db);
+  if (refreshWatches(db, now)) saveDemo(db);
   if (action) {
     mutate(db, date, action, data, now);
     refreshWaitlists(db, now);
+    refreshWatches(db, now);
     saveDemo(db);
   }
   return readState(db, date, currentDate, now);

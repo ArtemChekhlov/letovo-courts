@@ -20,6 +20,54 @@ export const BOOKING_EXTENSION_MINUTES = 30;
 export function bookingDurationLimit(venueId) {
   return venueId === 'stadium' ? 120 : 90;
 }
+export const MAX_VENUE_WATCHES = 5;
+
+export function bookingPreferences(value) {
+  let preferences = value;
+  try { if (typeof value === 'string') preferences = JSON.parse(value); } catch { preferences = null; }
+  const valid = (number, min, max) => Number.isInteger(number) && number >= min && number <= max;
+  const maxParticipants = valid(preferences?.maxParticipants, 1, 100) ? preferences.maxParticipants : 4;
+  return {
+    duration: valid(preferences?.duration, 1, 120) ? preferences.duration : 60,
+    maxParticipants,
+    minParticipants: valid(preferences?.minParticipants, 1, maxParticipants) ? preferences.minParticipants : Math.min(2, maxParticipants),
+    audience: preferences?.audience === 'friends' ? 'friends' : 'all',
+    visibility: preferences?.visibility === 'closed' ? 'closed' : 'open',
+  };
+}
+
+export function findWatchWindow(watch, bookings, commitments = [], now = Date.now()) {
+  const { venueId, date, startMinute, endMinute, minDuration } = watch;
+  if (!VENUES.some((venue) => venue.id === venueId) || !isDateKey(date)
+    || !Number.isInteger(minDuration) || minDuration < 1 || minDuration > bookingDurationLimit(venueId)) return null;
+  const earliest = Math.max(OPEN_MINUTE, startMinute, Math.floor((now - timeAt(date, 0)) / MINUTE_MS) + 1);
+  const latest = Math.min(CLOSE_MINUTE, endMinute);
+  const personal = commitments.filter((booking) => booking.date === date);
+  const blocks = [...bookings.filter((booking) => booking.venueId === venueId && booking.date === date), ...personal]
+    .sort((a, b) => a.startMinute - b.startMinute);
+  const neighbors = personal.filter((booking) => booking.venueId === venueId && (booking.isHost || booking.relation === 'mine'));
+  function fit(from, until) {
+    for (let candidate = from; candidate + minDuration <= until; candidate += 1) {
+      let left = candidate;
+      let right = candidate + minDuration;
+      for (let pass = 0; pass < neighbors.length; pass += 1) for (const neighbor of neighbors) {
+        if (neighbor.startMinute <= right + 15 && neighbor.endMinute >= left - 15) {
+          left = Math.min(left, neighbor.startMinute); right = Math.max(right, neighbor.endMinute);
+        }
+      }
+      if (right - left <= bookingDurationLimit(venueId)) return { startMinute: candidate, endMinute: candidate + minDuration };
+    }
+    return null;
+  }
+  let cursor = earliest;
+  for (const block of blocks) {
+    const found = fit(cursor, Math.min(block.startMinute, latest));
+    if (found) return found;
+    cursor = Math.max(cursor, block.endMinute);
+    if (cursor >= latest) return null;
+  }
+  return fit(cursor, latest);
+}
 
 export const TEAMS = [
   { id: 'bears', name: 'Медведи', color: '#84cba4' },

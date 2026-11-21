@@ -86,7 +86,7 @@ assert.throws(()=>sqlite.prepare('UPDATE bookings SET end_minute=950, ends_at=? 
 const blocked=game(crypto.randomUUID(),'tennis-1',current,850,910);member('busy-member',blocked);game('guest-next','stadium',current,920,950,'43');
 r=await action('extend',{bookingId:blocked});assert.equal(r.status,409);assert.match(r.body.error,/игрока/);reset();
 const reminderGame=game(crypto.randomUUID(),'tennis-1',current,920,980,'42','all',2);member('reminder-guest',reminderGame);
-let counts=await sendReminders(env,now);assert.equal(counts.sent,2);const reminders=messages.filter(m=>m.method==='sendMessage');assert.equal(reminders.length,2);assert.ok(reminders.some(m=>m.body.reply_markup.inline_keyboard[0].some(b=>b.callback_data==='rsvp:n:'+reminderGame)));
+let counts=await sendReminders(env,now);assert.equal(counts.sent,2);const reminders=messages.filter(m=>m.method==='sendMessage');assert.equal(reminders.length,2);assert.ok(reminders.some(m=>m.body.reply_markup.inline_keyboard[0].some(b=>b.callback_data==='rsvp:n:'+reminderGame+':0')));
 await sendReminders(env,now);assert.equal(messages.filter(m=>m.method==='sendMessage').length,2);
 now+=6*60000;await sendReminders(env,now);assert.equal(messages.filter(m=>m.method==='sendMessage').length,3);await sendReminders(env,now);assert.equal(messages.filter(m=>m.method==='sendMessage').length,3);
 const worker=makeWorker({});

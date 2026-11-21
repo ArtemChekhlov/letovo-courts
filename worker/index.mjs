@@ -17,15 +17,17 @@ function sameSecret(actual, expected) {
 }
 
 async function telegramBookingCallback(callback, env, ctx) {
-  const action = typeof callback.data === 'string' && /^(join|wait|rsvp):([adyn]):([0-9a-f-]{36})$/.exec(callback.data);
+  const action = typeof callback.data === 'string' && /^(join|wait|rsvp):([adyn]):([0-9a-f-]{36})(?::(\d{1,5}))?$/.exec(callback.data);
   const sender = callback.from?.id;
   if (!action || typeof callback.id !== 'string' || !Number.isSafeInteger(sender) || sender <= 0) {
     return new Response(null, { status: 204 });
   }
-  const [, kind, decision, requestId] = action;
+  const [, kind, decision, requestId, revisionText] = action;
   if (kind === 'rsvp' ? !['y', 'n'].includes(decision) : !['a', 'd'].includes(decision)) return new Response(null, { status: 204 });
   const review = kind === 'rsvp' ? respondAttendanceFromBot : kind === 'wait' ? reviewWaitlistFromBot : reviewJoinFromBot;
-  const result = await review(env, String(sender), requestId, decision === 'a' || decision === 'y', ctx);
+  if (kind !== 'rsvp' && revisionText !== undefined) return new Response(null, { status: 204 });
+  const result = await review(env, String(sender), requestId, decision === 'a' || decision === 'y', ctx,
+    revisionText === undefined ? undefined : Number(revisionText));
   const responses = [callTelegramBotApi(env, 'answerCallbackQuery', {
     callback_query_id: callback.id,
     text: result.text,

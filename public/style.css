@@ -384,6 +384,24 @@ dialog::backdrop{background:#0c180fc2}
 .played-label{font-size:11px;font-weight:850;color:#cdf58d}
 .booking-row + .booking-row{border-top:1px solid #ffffff14;padding-top:9px}
 .booking-limit-count{font-size:13px;white-space:nowrap;color:#c5dcad;font-weight:750}
+.booking-more{border:1px solid #b7c9a9;border-radius:11px;background:#e6eddb;padding:12px;color:#3a553d}
+.booking-more>summary{font-size:14px;font-weight:800;line-height:1.5;cursor:pointer}
+.booking-more[open]>summary{margin-bottom:12px}
+.booking-more .visibility-options{margin-bottom:12px}
+.booking-more .dialog-p:last-child{margin-top:12px}
+.duration-presets{display:flex;flex-wrap:wrap;gap:7px}
+.duration-presets>.secondary{flex:1;min-width:65px}
+.booking-time-form .booking-submit{position:sticky;bottom:0;z-index:2;width:100%;min-height:48px;box-shadow:0 -5px 0 4px var(--paper);font-size:15px}
+.has-telegram-submit .booking-submit{display:none}
+.watch-venue-cta{width:100%;margin-top:8px;flex:none;background:#e5ecdc;color:#36543c;border-color:#aabd9f;font-size:14px}
+.venue-watches>.secondary{margin-block:12px}
+.venue-watches>.row{gap:10px;flex-wrap:wrap}
+.venue-watch{padding:12px 0;border-top:1px solid #ffffff20;display:grid;gap:10px}
+.venue-watch strong{font-size:15px}
+.venue-watch p,.venue-watch span{font-size:14px;line-height:1.5;color:#b7cbb1}
+.venue-watch .row-actions{justify-content:flex-start}
+.watch-field{display:grid;gap:6px;color:#364f3c;font-size:14px;font-weight:800}
+.watch-field select{appearance:none;width:100%;min-width:0;min-height:44px;padding:9px 30px 9px 9px;border:1px solid #9db29d;border-radius:9px;background:#fff;color:#34513a;font:inherit;font-size:16px;background-image:linear-gradient(45deg,transparent 50%,#436447 50%),linear-gradient(135deg,#436447 50%,transparent 50%);background-position:calc(100% - 17px) 19px,calc(100% - 12px) 19px;background-size:5px 5px;background-repeat:no-repeat}
 .booking-rules{font-size:14px;line-height:1.5;color:#4b6451;background:#e4ebd9;padding:11px 12px;border-radius:10px}
 .audience-options{border:0;padding:0;display:flex;gap:8px;flex-wrap:wrap;margin:0 0 8px;min-width:0}
 .audience-options legend{font-size:14px;font-weight:800;color:#364f3c;margin-bottom:8px}
