@@ -34,18 +34,66 @@ export function aiCancellationCandidates(plan, context, text, now = Date.now()) 
   return /ближайш/iu.test(text) && !/все|всё/iu.test(text) ? games.slice(0, 1) : games;
 }
 
+
+const aiUpcoming = (game, now = Date.now()) => {
+  const day = aiDay(now), [hour, minute] = aiClock(now).split(':').map(Number);
+  return game.date > day || (game.date === day && game.startMinute > hour * 60 + minute);
+};
+
+// Management choices are always resolved against the authoritative snapshot. A model's
+// bookingId is only accepted when the message also identifies the game or the choice is unique.
+export function aiManagementCandidates(plan, context, text, intent, now = Date.now()) {
+  const venue = (id) => context.venues?.find((item) => item.id === id);
+  let games;
+  if (intent === 'repeat') {
+    const ended = (context.recent ?? []).filter(game => game?.id && game.relation === 'mine');
+    const upcoming = (context.mine ?? []).filter(game => game?.id && game.relation === 'mine' && aiUpcoming(game, now));
+    games = /последн|прошл|недавн/iu.test(text) && ended.length ? ended : [...new Map([...ended, ...upcoming].map(game => [game.id,game])).values()];
+  }
+  else if (intent === 'leave') games = (context.mine ?? []).filter((game) => game?.id && aiUpcoming(game, now) && game.relation !== 'mine');
+  else games = (context.mine ?? []).filter((game) => game?.id && aiUpcoming(game, now) && game.relation === 'mine');
+  const sourceDate = plan.sourceDate ?? (intent === 'leave' ? plan.date : null);
+  const sourceStart = plan.sourceStartMinute ?? (intent === 'leave' ? plan.startMinute : null);
+  const dateMentioned = /сегодня|завтра|послезавтра|понедельник|вторник|сред[ау]|четверг|пятниц|суббот|воскресень|\d{4}-\d{2}-\d{2}|\d{1,2}[./]\d{1,2}|ноябр|декабр|январ|феврал|март|апрел|мая|июн|июл|август|сентябр|октябр/iu.test(text);
+  const timeMentioned = /\d{1,2}[:.]\d{2}|(?:в|на|с)\s+\d{1,2}(?:\s|$)/iu.test(text);
+  if (intent === 'leave' && ((dateMentioned && !sourceDate) || (timeMentioned && sourceStart == null))) return [];
+  if (sourceDate) games = games.filter(game => game.date === sourceDate);
+  if (sourceStart != null) games = games.filter(game => game.startMinute === sourceStart);
+  if (plan.venueId) games = games.filter((game) => game.venueId === plan.venueId);
+  const sport = plan.sport ?? venue(plan.venueId)?.sport;
+  if (/теннис|корт|баскетбол|волейбол|стадион|футбол|турник|воркаут/iu.test(text) && !sport) return [];
+  if (/(?:корт|площадк|турник)[а-яё]*\s*(?:№\s*)?\d|(?:перв|втор|трет)[а-яё]*\s+(?:корт|площадк|турник)/iu.test(text) && !plan.venueId) return [];
+  if (sport) games = games.filter((game) => venue(game.venueId)?.sport?.toLowerCase() === sport.toLowerCase());
+  if (plan.bookingId && text.includes(plan.bookingId)) games = games.filter(game => game.id === plan.bookingId);
+  // An arbitrary model ID never hides other matching choices.
+  else if (plan.bookingId && games.length === 1 && games[0].id !== plan.bookingId) games = [];
+  games.sort((a, b) => a.date.localeCompare(b.date) || a.startMinute - b.startMinute || a.id.localeCompare(b.id));
+  if (/ближайш|самую\s+ранн|nearest/iu.test(text)) return games.slice(0, 1);
+  if (/последн|самую\s+поздн|недавн|latest/iu.test(text)) return games.slice(-1);
+  return games;
+}
+
 async function aiOffer(env, services, actorId, chatId, options, title, extra = {}) {
   const rows = options.slice(0, 6).map((option) => ({ id: crypto.randomUUID(), option }));
   await env.DB.batch(rows.map(({ id, option }) => aiStatement(env, `INSERT INTO ai_proposals(id,actor_id,chat_id,payload,expires_at)
     VALUES(?,?,?,?,?)`, id, actorId, String(chatId), JSON.stringify(option), Date.now() + 15 * 60_000)));
-  const buttons = rows.map(({ id, option }) => [{
-    text: `${option.intent === 'invite' ? 'Пригласить · ' : option.intent === 'cancel' ? 'Отменить · ' : ''}${option.venueName ?? option.venueId} · ${option.date.slice(8, 10)}.${option.date.slice(5, 7)} · ${aiMinute(option.startMinute)}–${aiMinute(option.endMinute)}`,
-    callback_data: `ai:b:${id}`,
-  }]);
+  const labels = { invite: 'Пригласить', cancel: 'Отменить', reschedule: 'Перенести', repeat: 'Повторить', leave: 'Выйти' };
+  const buttons = rows.map(({ id, option }) => {
+    const label = labels[option.intent] ?? '';
+    const source = ['reschedule', 'repeat'].includes(option.intent) && option.sourceDate
+      ? ` · было ${option.sourceDate.slice(8, 10)}.${option.sourceDate.slice(5, 7)} ${aiMinute(option.sourceStartMinute)}` : '';
+    return [{
+      text: `${label ? label + ' · ' : ''}${option.venueName ?? option.venueId} · ${option.date.slice(8, 10)}.${option.date.slice(5, 7)} · ${aiMinute(option.startMinute)}–${aiMinute(option.endMinute)}${source}`,
+      callback_data: `ai:b:${id}`,
+    }];
+  });
   buttons.push([aiAppButton]);
+  const management = options.some((option) => ['reschedule', 'repeat', 'leave'].includes(option.intent));
   await services.send(chatId, title + (options.every((option) => option.intent === 'cancel')
     ? '\nВремя — московское. Кнопки действуют 15 минут. Перед отменой проверю, что бронь не изменилась.'
-    : '\nВремя — московское. Варианты действуют 15 минут; перед записью проверю доступность ещё раз.'), {
+    : management
+      ? '\nВремя — московское. Кнопки действуют 15 минут. Перед действием проверю исходную бронь и её версию.'
+      : '\nВремя — московское. Варианты действуют 15 минут; перед записью проверю доступность ещё раз.'), {
     ...extra, reply_markup: { inline_keyboard: buttons },
   });
 }
@@ -54,7 +102,7 @@ async function aiCallback(callback, env, services) {
   const match = /^ai:b:([0-9a-f-]{36})$/.exec(callback.data ?? '');
   if (!match) return false;
   const actorId = String(callback.from?.id), chatId = String(callback.message?.chat?.id);
-  let result = 'Вариант устарел или предназначен другому игроку. Напиши /play для своих вариантов.', success = false;
+  let result = 'Вариант устарел или предназначен другому игроку. Напиши /play для своих вариантов.', success = false, notice = null;
   const row = await aiStatement(env, `UPDATE ai_proposals SET status='claimed' WHERE id=? AND actor_id=? AND chat_id=?
     AND status='pending' AND expires_at>? RETURNING payload`, match[1], actorId, chatId, Date.now()).first();
   if (row) {
@@ -66,16 +114,28 @@ async function aiCallback(callback, env, services) {
       } else if (option.intent === 'cancel') {
         const response = await services.cancel(actorId, option);
         result = response.message;
-        await services.send(chatId, `${response.message}\n${option.venueName ?? option.venueId} · ${option.date} · ${aiMinute(option.startMinute)}–${aiMinute(option.endMinute)} (МСК).`, {
-          ...(callback.message?.message_thread_id ? { message_thread_id: callback.message.message_thread_id } : {}),
-        });
+        notice = `${response.message}\n${option.venueName ?? option.venueId} · ${option.date} · ${aiMinute(option.startMinute)}–${aiMinute(option.endMinute)} (МСК).`;
+      } else if (['reschedule', 'repeat', 'leave'].includes(option.intent)) {
+        const labels = { reschedule: 'Перенести', repeat: 'Повторить', leave: 'Выйти' };
+        const input = option.intent === 'repeat'
+          ? { ...option, bookingId: option.sourceBookingId ?? option.bookingId, sourceBookingId: option.sourceBookingId ?? option.bookingId }
+          : option;
+        const response = await services[option.intent](actorId, input);
+        result = `${labels[option.intent]}: ${response.message}`;
+        const when = option.intent === 'leave' ? `${option.sourceDate} · ${aiMinute(option.sourceStartMinute)}` : `${option.date} · ${aiMinute(option.startMinute)}–${aiMinute(option.endMinute)}`;
+        const source = option.sourceDate && option.intent !== 'leave'
+          ? ` (исходная игра: ${option.sourceDate} · ${aiMinute(option.sourceStartMinute)})` : '';
+        notice = `${response.message}\n${option.venueName ?? option.venueId} · ${when} (МСК)${source}.`;
+        if (typeof services.card === 'function' && response?.id && option.intent !== 'leave') {
+          try { await services.card(actorId, chatId, response.id, callback.message?.message_thread_id ? { message_thread_id: callback.message.message_thread_id } : {}); } catch { /* The parent card is best effort. */ }
+        }
       } else {
         const booking = await services.book(actorId, option);
         result = 'Площадка забронирована.';
-        await services.send(chatId, `Готово: ${option.venueName ?? option.venueId} · ${option.date} · ${aiMinute(option.startMinute)}–${aiMinute(option.endMinute)} (МСК).`, {
-          reply_markup: { inline_keyboard: [[{ text: 'Открыть игру', url: `${aiAppLink}=game_${booking.id}` }]] },
-          ...(callback.message?.message_thread_id ? { message_thread_id: callback.message.message_thread_id } : {}),
-        });
+        notice = `Готово: ${option.venueName ?? option.venueId} · ${option.date} · ${aiMinute(option.startMinute)}–${aiMinute(option.endMinute)} (МСК).`;
+        if (typeof services.card === 'function' && booking?.id) {
+          try { await services.card(actorId, chatId, booking.id, callback.message?.message_thread_id ? { message_thread_id: callback.message.message_thread_id } : {}); } catch { /* The parent card is best effort. */ }
+        }
       }
       success = true;
       await aiStatement(env, `UPDATE ai_proposals SET status='done' WHERE id=?`, match[1]).run();
@@ -87,7 +147,7 @@ async function aiCallback(callback, env, services) {
     }
   }
   await services.telegram('answerCallbackQuery', { callback_query_id: callback.id, text: result.slice(0, 190), show_alert: !success });
-  if (success) await services.telegram('editMessageReplyMarkup', { chat_id: callback.message.chat.id, message_id: callback.message.message_id, reply_markup: { inline_keyboard: [] } });
+  if (success) await services.telegram('editMessageText', { chat_id: callback.message.chat.id, message_id: callback.message.message_id, text:notice ?? result, reply_markup: { inline_keyboard: [] } }).catch(() => {});
   return true;
 }
 
@@ -129,18 +189,19 @@ export async function handleAiUpdate(update, env, services) {
   }
   const actorId = String(message.from.id), chatId = message.chat.id;
   let stage = 'dispatch';
+  const deadline = Date.now() + 65_000;
   const extra = { ...(message.message_thread_id ? { message_thread_id: message.message_thread_id } : {}) };
   try {
     if (group && await aiGroupCommand(message, text, env, services)) return true;
     if (/^\/(start|help)(?:@\w+)?(?:\s|$)/i.test(text)) {
-      await services.send(chatId, 'Я помогу найти, забронировать или отменить свою бронь. Например: «Найди теннис завтра с 17:00 до 19:00 на час», «Забронируй корт 1 завтра с 17:00 до 18:00» или «Отмени мою бронь на теннис завтра в 17:00». Можно отправить голосовое. Для приглашения укажи @username.\nВ группе обратись ко мне через @LetovoSportBot или /play. Администратор может включить ежедневное предложение: /suggest 18:00.', { ...extra, reply_markup: { inline_keyboard: [[aiAppButton]] } });
+      await services.send(chatId, 'Я помогу найти, забронировать, перенести, повторить или отменить игру и выйти из состава. Напиши «Мои игры», чтобы увидеть свои игры и участие. Например: «Найди теннис завтра с 17:00 до 19:00 на час», «Забронируй корт 1 завтра с 17:00 до 18:00» или «Отмени мою бронь на теннис завтра в 17:00». Можно отправить голосовое. Для переноса: «Перенеси мою ближайшую игру на завтра в 18:00». Для повтора: «Повтори последнюю игру в субботу». Чтобы выйти: «Выйди из моей игры на волейбол». Для приглашения укажи @username.\nВ группе обратись ко мне через @LetovoSportBot или /play. Администратор может включить ежедневное предложение: /suggest 18:00.', { ...extra, reply_markup: { inline_keyboard: [[aiAppButton]] } });
       return true;
     }
     const rate = await aiStatement(env, `INSERT INTO ai_requests(id,actor_id,created_at) SELECT ?,?,?
       WHERE (SELECT count(*) FROM ai_requests WHERE actor_id=? AND created_at>?) < 10 RETURNING id`, crypto.randomUUID(), actorId, Date.now(), actorId, Date.now() - 300_000).first();
     if (!rate) { await services.send(chatId, 'Слишком много запросов подряд. Попробуй через несколько минут.', extra); return true; }
     if (message.voice) {
-      try { text = await aiTranscribe(message.voice, env, services.telegram); }
+      try { text = await aiTranscribe(message.voice, env, services.telegram, {deadline}); }
       catch { await services.send(chatId, 'Не удалось распознать голосовое. Попробуй короткое сообщение до двух минут или напиши запрос текстом.', extra); return true; }
     }
     text = text.replace(/^\/(play|book)(?:@\w+)?\s*/i, '').replace(/@LetovoSportBot\b/ig, '').trim().slice(0, 4000);
@@ -151,11 +212,70 @@ export async function handleAiUpdate(update, env, services) {
     let history = [];
     if (saved?.updated_at > Date.now() - 30 * 60_000) { try { history = JSON.parse(saved.messages).slice(-6); } catch { /* Start fresh. */ } }
     stage = 'model';
-    const plan = await aiPlan(text, { ...context, currentTime: aiClock(Date.now()) }, history, env);
+    const plan = /^(?:мои (?:игры|брони)|покажи (?:мои )?(?:игры|брони))[.!?]*$/iu.test(text.trim())
+      ? {intent:'list',reply:'Твои игры.'}
+      : await aiPlan(text, { ...context, currentTime: aiClock(Date.now()) }, history, env, {deadline});
     stage = 'history';
     history.push({ role: 'user', content: text }, { role: 'assistant', content: JSON.stringify(plan).slice(0, 2000) });
     await aiStatement(env, `INSERT INTO ai_history(actor_id,chat_id,messages,updated_at) VALUES(?,?,?,?)
       ON CONFLICT(actor_id,chat_id) DO UPDATE SET messages=excluded.messages,updated_at=excluded.updated_at`, actorId, String(chatId), JSON.stringify(history.slice(-6)), Date.now()).run();
+    if ((plan.intent === 'chat' || plan.intent === 'search') && /(?:мои|моих|мою)\s+(?:игр|брон)|покажи\s+(?:мои\s+)?(?:игры|брони|бронь)|список\s+(?:моих\s+)?(?:игр|броней)/iu.test(text)) plan.intent = 'list';
+    if (plan.intent === 'list') {
+      const games = (context.mine ?? []).filter(game => game?.id).sort((a,b) => a.date.localeCompare(b.date) || a.startMinute-b.startMinute).slice(0,6);
+      if (!games.length) { await services.send(chatId, 'У тебя нет предстоящих игр.', extra); return true; }
+      if (typeof services.card === 'function') {
+        await services.send(chatId, `Твои ближайшие игры (${games.length}):\n` + games.map(game => `${context.venues.find(v => v.id === game.venueId)?.name ?? game.venueId} · ${game.date} · ${aiMinute(game.startMinute)}–${aiMinute(game.endMinute)}${game.relation === 'mine' ? ' · организатор' : ' · в составе'}`).join('\n'), extra);
+        for (const game of games) {
+          try { await services.card(actorId, chatId, game.id, extra); } catch { /* Keep other cards available. */ }
+        }
+      } else {
+        await services.send(chatId, games.map((game) => `${context.venues.find((venue) => venue.id === game.venueId)?.name ?? game.venueId} · ${game.date} · ${aiMinute(game.startMinute)}–${aiMinute(game.endMinute)}`).join('\n'), extra);
+      }
+      return true;
+    }
+    if (['reschedule', 'repeat', 'leave'].includes(plan.intent)) {
+      stage = plan.intent;
+      const verb = plan.intent === 'reschedule' ? '(?:перенес|перенос|сдвиг|передвиг)' : plan.intent === 'repeat' ? '(?:повтор|сыгра)' : '(?:выйт|выйд|выход|покин|убир|убер|убра|сним)';
+      const negated = new RegExp(`не\\s+(?:(?:надо|нужно|хочу|буду|стоит|следует)\\s+)?${verb}`, 'iu').test(text);
+      const question = new RegExp(`как\\s+(?:(?:мне|можно)\\s+)*${verb}`, 'iu').test(text);
+      if (negated || question) {
+        await services.send(chatId, 'Ничего не менял. Сформулируй действие явно, например: «Перенеси мою игру на завтра в 18:00», «Повтори последнюю игру в субботу» или «Выйди из игры завтра».', extra); return true;
+      }
+      const games = aiManagementCandidates(plan, context, text, plan.intent);
+      if (!games.length) {
+        const message = plan.intent === 'leave' ? 'Не нашёл игры, где ты принятый гость и можешь выйти.'
+          : plan.intent === 'repeat' ? 'Не нашёл подходящей своей игры для повтора.'
+            : 'Не нашёл подходящей будущей своей игры для переноса.';
+        await services.send(chatId, message, extra); return true;
+      }
+      const offered = [];
+      for (const game of games.slice(0, 6)) {
+        const base = { ...game, intent: plan.intent, bookingId: game.id, revision: game.revision ?? 0, sourceBookingId: game.id,
+          sourceDate: game.date, sourceStartMinute: game.startMinute, sourceEndMinute: game.endMinute,
+          venueName: context.venues.find((venue) => venue.id === game.venueId)?.name };
+        if (plan.intent === 'leave') {
+          offered.push(base);
+          continue;
+        }
+        if (plan.intent === 'reschedule') {
+          if (plan.date == null || plan.startMinute == null) { await services.send(chatId, 'Для переноса укажи новую дату и время начала.', extra); return true; }
+          const duration = plan.duration ?? (Number.isInteger(plan.endMinute) && Number.isInteger(plan.startMinute) ? plan.endMinute - plan.startMinute : (game.originalEndMinute ?? game.endMinute) - game.startMinute);
+          offered.push({ ...base, date: plan.date, startMinute: plan.startMinute, endMinute: plan.startMinute + duration });
+        } else {
+          if (plan.date == null) { await services.send(chatId, 'На какую дату повторить игру?', extra); return true; }
+          const startMinute = plan.startMinute ?? game.startMinute;
+          const duration = plan.duration ?? (Number.isInteger(plan.endMinute) && Number.isInteger(plan.startMinute) ? plan.endMinute - plan.startMinute : (game.originalEndMinute ?? game.endMinute) - game.startMinute);
+          offered.push({ ...base, date: plan.date, startMinute, endMinute: startMinute + duration });
+        }
+      }
+      const title = plan.intent === 'reschedule' ? 'Перенести игру? Выбери исходную бронь:'
+        : plan.intent === 'repeat' ? 'Повторить игру? Выбери исходную игру:'
+          : 'Выйти из игры? Выбери свою гостевую игру:';
+      const sourceNote = plan.intent === 'repeat' && plan.startMinute == null
+        ? `\nВремя новой игры не указано — возьму время исходной: ${aiMinute(offered[0].startMinute)}.` : '';
+      await aiOffer(env, services, actorId, chatId, offered, title + sourceNote, extra);
+      return true;
+    }
     if (plan.intent === 'chat') {
       const reply = typeof plan.reply === 'string' && !/забронирова[нл]|приглашение отправлено|отмен(?:ил|ена|ены|ено)/i.test(plan.reply)
         ? plan.reply : 'Уточни площадку, день и время — подберу свободные варианты.';
@@ -200,7 +320,11 @@ export async function handleAiUpdate(update, env, services) {
       && options.length === 1 && options[0].date === plan.date && options[0].startMinute === plan.startMinute;
     if (exact) {
       const booked = await services.book(actorId, options[0]);
-      await services.send(chatId, `Забронировано: ${options[0].venueName} · ${booked.date} · ${aiMinute(booked.startMinute)}–${aiMinute(booked.endMinute)} (МСК).`, { ...extra, reply_markup: { inline_keyboard: [[{ text: 'Открыть игру', url: `${aiAppLink}=game_${booked.id}` }]] } });
+      let cardShown = false;
+      if (typeof services.card === 'function' && booked?.id) {
+        try { cardShown = (await services.card(actorId, chatId, booked.id, extra))?.ok === true; } catch { /* Keep a text fallback. */ }
+      }
+      if (!cardShown) await services.send(chatId, `Забронировано: ${options[0].venueName} · ${booked.date} · ${aiMinute(booked.startMinute)}–${aiMinute(booked.endMinute)} (МСК).`, { ...extra, reply_markup: { inline_keyboard: [[{ text: 'Открыть игру', url: `${aiAppLink}=game_${booked.id}` }]] } });
     } else await aiOffer(env, services, actorId, chatId, options, 'Подобрал свободные варианты. Нажми на подходящий — забронирую от твоего имени.', extra);
   } catch (error) {
     const failureCode = stage === 'model' ? String(error?.message ?? '').slice(0, 180) : String(error?.name ?? 'Error');

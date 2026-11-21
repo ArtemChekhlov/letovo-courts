@@ -449,3 +449,25 @@ dialog::backdrop{background:#0c180fc2}
 .notification-mode small{display:block;font-size:14px;line-height:1.5;color:#c5d4bc;margin-top:4px}
 .notification-radio{width:20px;height:20px;border:2px solid #a6b69d;border-radius:50%;flex:none;margin-top:2px}
 .notification-mode[aria-pressed=true] .notification-radio{border:6px solid #d3f878;background:#243a27}
+
+.game-format-line{color:var(--muted)!important;font-size:14px;font-weight:700}
+.game-format-badges{display:flex;flex-wrap:wrap;gap:6px}
+.game-format,.game-skill{display:inline-flex;align-items:center;border-radius:7px;padding:4px 8px;font-size:14px;font-weight:800;line-height:1.25}
+.game-format{background:#dce9ce;color:#3c5b34}
+.game-skill{background:#e7e1f4;color:#4d3d70}
+.format-options{border:0;padding:0;margin:10px 0;display:grid;gap:8px}
+.format-options legend{font-size:14px;font-weight:800;color:#365344;margin-bottom:6px}
+.format-options label{display:flex;align-items:center;gap:8px;min-height:44px;padding:7px 10px;border:1px solid #b7c7ae;border-radius:10px;background:#f4f8ef;font-size:14px;color:#294232}
+.format-options input{width:18px;height:18px;accent-color:#487b38;flex:none}
+.sports-skills-grid{display:grid;gap:9px}
+.sport-skill-field{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 10px;background:#e6eddf;border:1px solid #c3cfb9;border-radius:10px}
+.sport-skill-field>span{display:flex;align-items:center;gap:7px;font-size:14px;font-weight:800;color:#304d37}
+.sport-skill-field select{min-height:44px;min-width:170px;padding:8px 10px;border:1px solid #9cb29d;border-radius:10px;background:#fff;color:var(--ink);font-size:16px}
+.profile-sports-skills{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.profile-sports-skills>span{display:grid;grid-template-columns:auto 1fr;gap:3px 7px;align-items:center;padding:9px;border-radius:10px;background:#e6eddf;border:1px solid #c3cfb9;color:#304d37}
+.profile-sports-skills .icon{grid-row:1/3;font-size:20px;color:#486548}
+.profile-sports-skills b{font-size:14px}
+.profile-sports-skills small{font-size:14px;color:#51674d}
+@media(max-width:520px){.profile-sports-skills{grid-template-columns:1fr}.sport-skill-field select{width:100%}}
+
+.sport-skill-field select{appearance:none;padding-right:34px;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%23365344' stroke-width='2'%3E%3Cpath d='m4 6 4 4 4-4'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 10px center}

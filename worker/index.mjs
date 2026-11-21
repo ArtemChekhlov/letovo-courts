@@ -1,4 +1,4 @@
-import { assistantServices, callTelegramBotApi, handleApi, respondAttendanceFromBot, reviewJoinFromBot, reviewWaitlistFromBot, runWaitlist, sendBotMessage, sendReminders } from './api.mjs';
+import { assistantServices, handleGameCardCallback, callTelegramBotApi, handleApi, respondAttendanceFromBot, reviewJoinFromBot, reviewWaitlistFromBot, runWaitlist, sendBotMessage, sendReminders } from './api.mjs';
 import { handleAiUpdate, runAiGroupSuggestions } from './assistant.mjs';
 
 const types = {
@@ -49,10 +49,16 @@ async function telegramWebhook(request, env, ctx) {
   const authorized = sameSecret(request.headers.get('X-Telegram-Bot-Api-Secret-Token'), env.TELEGRAM_WEBHOOK_SECRET);
   if (!authorized) return new Response(null, { status: 403 });
   const update = await request.json().catch(() => null);
+  if (update?.callback_query && String(update.callback_query.data ?? '').startsWith('gc:')) {
+    await handleGameCardCallback(update.callback_query,env);
+    return new Response(null,{status:204});
+  }
   if (update?.callback_query && !String(update.callback_query.data ?? '').startsWith('ai:')) return telegramBookingCallback(update.callback_query, env, ctx);
+  // Keep the request alive while the planner works: waitUntil is capped at 30s.
+  // update_id is claimed before planning, so Telegram retries cannot repeat an action.
   const job = handleAiUpdate(update, env, assistantServices(env)).catch((error) => console.warn('Assistant update failed', error?.name));
   if (typeof ctx?.waitUntil === 'function') ctx.waitUntil(job);
-  else await job;
+  await job;
   return new Response(null, { status: 204 });
 }
 
