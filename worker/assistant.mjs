@@ -151,7 +151,11 @@ export async function handleAiUpdate(update, env, services) {
       await services.send(chatId, `Забронировано: ${options[0].venueName} · ${booked.date} · ${aiMinute(booked.startMinute)}–${aiMinute(booked.endMinute)} (МСК).`, { ...extra, reply_markup: { inline_keyboard: [[{ text: 'Открыть игру', url: `${aiAppLink}=game_${booked.id}` }]] } });
     } else await aiOffer(env, services, actorId, chatId, options, 'Подобрал свободные варианты. Нажми на подходящий — забронирую от твоего имени.', extra);
   } catch (error) {
-    console.warn('Assistant request failed', stage, error?.name, stage === 'model' ? String(error?.message ?? '').slice(0, 180) : '');
+    const failureCode = stage === 'model' ? String(error?.message ?? '').slice(0, 180) : String(error?.name ?? 'Error');
+    console.warn('Assistant request failed', stage, error?.name, failureCode);
+    if (Number.isSafeInteger(update.update_id)) {
+      await aiStatement(env, 'UPDATE ai_updates SET failure_stage=?,failure_code=? WHERE id=?', stage, failureCode, update.update_id).run().catch(() => {});
+    }
     await services.send(chatId, error?.status ? error.message : 'Не удалось обработать запрос. Попробуй ещё раз или открой приложение.', extra);
   }
   return true;
