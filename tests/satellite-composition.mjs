@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {composeSatellite, FOREST_TILE, LARGE_MARKER, SMALL_MARKER, PHOTO_REGISTRATION} from '../public/campus-satellite.mjs';
+import {drawSatelliteCampus, composeSatellite, FOREST_TILE, LARGE_MARKER, SMALL_MARKER, PHOTO_REGISTRATION} from '../public/campus-satellite.mjs';
 const calls=[], stack=[];let state={clip:null,transform:null};let pending;
 const ctx={save(){stack.push({...state})},restore(){state=stack.pop()},beginPath(){pending=null},rect(...v){pending={kind:'rect',v}},arc(...v){pending={kind:'circle',v}},clip(){state.clip=pending},transform(...v){state.transform=v},drawImage(image,...v){calls.push({image,rect:v,...state})}};
 composeSatellite(ctx,{original:'real wide photo',detail:'real close photo',forest:'generated forest',marker:'generated tiny marker'});
@@ -13,3 +13,21 @@ assert.ok(Math.abs(a*964+c*493+e-SMALL_MARKER.x)<.01);assert.ok(Math.abs(b*964+d
 assert.ok(Math.hypot(SMALL_MARKER.x-LARGE_MARKER.x,SMALL_MARKER.y-LARGE_MARKER.y)+SMALL_MARKER.radius<LARGE_MARKER.radius);
 assert.equal(FOREST_TILE.y+FOREST_TILE.height,588);
 console.log('Satellite composition passed: original photo preserved, generated regions clipped, real detail registration and marker containment');
+
+// Prefer the enhanced image, but retain the exact original-photo composition
+// when its request fails so the map never depends on a single generated file.
+const OriginalImage = globalThis.Image;
+let failEnhanced = false;
+globalThis.Image = class {
+  set src(value) {this.url=value;queueMicrotask(() => value.endsWith('letovo-satellite-upscaled.jpg') && failEnhanced ? this.onerror() : this.onload());}
+};
+ctx.scale = () => {};
+const enhancedCanvas={dataset:{},getContext:()=>ctx};
+await drawSatelliteCampus(enhancedCanvas);
+assert.equal(enhancedCanvas.dataset.quality,'enhanced');assert.equal(enhancedCanvas.dataset.ready,'true');assert.equal(enhancedCanvas.width,3328);
+assert.ok(calls.at(-1).image.url.endsWith('letovo-satellite-upscaled.jpg'));
+failEnhanced = true;const fallbackCanvas={dataset:{},getContext:()=>ctx};
+await drawSatelliteCampus(fallbackCanvas);
+assert.equal(fallbackCanvas.dataset.ready,'true');assert.equal(fallbackCanvas.width,1664);assert.ok(calls.at(-4).image.url.endsWith('letovo-original.png'));
+globalThis.Image=OriginalImage;
+console.log('Enhanced satellite and exact-photo fallback passed');

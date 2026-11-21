@@ -46,6 +46,22 @@ export function composeSatellite(ctx, {original, detail, forest, marker}) {
 }
 
 export async function drawSatelliteCampus(canvas) {
+  try {
+    const enhanced = await loadMapPhoto('letovo-satellite-upscaled.jpg');
+    canvas.width = 3328;
+    canvas.height = 2352;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(enhanced, 0, 0, canvas.width, canvas.height);
+    canvas.dataset.ready = 'true';
+    canvas.dataset.quality = 'enhanced';
+    return;
+  } catch {
+    // Keep the original, registered photographs available if the HD asset fails.
+  }
+
   const [original, detail, forest, marker] = await Promise.all([
     'letovo-original.png', 'letovo-detail.png', 'letovo-satellite.jpg', 'letovo-marker-repair.jpg',
   ].map(loadMapPhoto));

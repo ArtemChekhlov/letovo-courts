@@ -57,13 +57,11 @@ function circle(ctx, x, y, radius, fill, stroke, weight = 1) {
 }
 
 function drawTerrain(ctx) {
-  ctx.fillStyle = '#dce9cc';
-  ctx.fillRect(0, 0, width, height);
-  path(ctx, 'M0 0H292L269 70L218 185L171 311L105 404L0 463Z', '#a9c99c');
-  path(ctx, 'M321 0H1280V198L1136 173L917 121L625 78L405 44Z', '#c7dcb6');
-  path(ctx, 'M0 505L141 511L225 552L385 525L466 473L568 475L620 518L757 550L864 534L1012 538L1159 497L1280 467V672H0Z', '#94b88d');
-  path(ctx, 'M0 552L151 560L282 594L422 567L542 570L644 611L782 575L925 598L1074 572L1280 539V672H0Z', '#789e7d');
-  path(ctx, 'M0 615L138 603L275 647L429 628L617 653L775 632L956 656L1097 629L1280 595V672H0Z', '#648e73');
+  path(ctx, 'M-500-500H450L292 0L269 70L218 185L171 311L105 404L0 463L-500 740Z', '#a9c99c');
+  path(ctx, 'M321-500H1900V290L1280 198L1136 173L917 121L625 78L405 44Z', '#c7dcb6');
+  path(ctx, 'M-500 740L0 505L141 511L225 552L385 525L466 473L568 475L620 518L757 550L864 534L1012 538L1159 497L1280 467L1900 650V1250H-500Z', '#94b88d');
+  path(ctx, 'M-500 790L0 552L151 560L282 594L422 567L542 570L644 611L782 575L925 598L1074 572L1280 539L1900 720V1250H-500Z', '#789e7d');
+  path(ctx, 'M-500 900L0 615L138 603L275 647L429 628L617 653L775 632L956 656L1097 629L1280 595L1900 820V1250H-500Z', '#648e73');
   path(ctx, 'M164 312L227 166L281 107L422 130L468 307L334 363Z', '#c3d8ac');
   path(ctx, 'M792 269L922 229L1061 289L1192 284L1278 354L1260 466L1143 517L984 544L786 529L760 409Z', '#c4d9b3');
 }
@@ -74,16 +72,16 @@ function walk(ctx, outline, weight = 8) {
 }
 
 function drawRoads(ctx) {
-  const perimeter = 'M-20 430C63 405 106 371 138 321C168 267 179 205 211 142L274-20M290-20C350 25 398 45 478 61L672 96L906 134L1137 183L1300 220';
+  const perimeter = 'M-500 730C-260 650-55 510-20 430C63 405 106 371 138 321C168 267 179 205 211 142L274-20L390-270L450-500M274-20L290-20C350 25 398 45 478 61L672 96L906 134L1137 183L1300 220C1470 264 1550 310 1630 390L1900 1080';
   path(ctx, perimeter, null, '#99ac98', 29);
   path(ctx, perimeter, null, '#e5e9df', 23);
   path(ctx, perimeter, null, '#b5c2b4', 17);
   ctx.setLineDash([16, 12]);
   path(ctx, perimeter, null, '#f4f5e8', 1.8);
   ctx.setLineDash([]);
-  path(ctx, 'M950-20L1043 58L1162 140L1300 193', null, '#a7b8a4', 30);
-  path(ctx, 'M950-20L1043 58L1162 140L1300 193', null, '#d9e2d4', 24);
-  path(ctx, 'M950-20L1043 58L1162 140L1300 193', null, '#a6b7a6', 1.5);
+  path(ctx, 'M450-500L700-210L950-20L1043 58L1162 140L1300 193C1460 240 1510 260 1550 320L1900 1000', null, '#a7b8a4', 30);
+  path(ctx, 'M450-500L700-210L950-20L1043 58L1162 140L1300 193C1460 240 1510 260 1550 320L1900 1000', null, '#d9e2d4', 24);
+  path(ctx, 'M450-500L700-210L950-20L1043 58L1162 140L1300 193C1460 240 1510 260 1550 320L1900 1000', null, '#a6b7a6', 1.5);
   walk(ctx, 'M287 94L253 161L206 258L171 338L133 426L109 474', 14);
   walk(ctx, 'M282 113L336 91L407 105L500 131L533 146L557 143L580 107', 11);
   walk(ctx, 'M534 144L503 246L477 308L485 357L513 408L553 431L603 467L615 499', 12);
@@ -262,14 +260,67 @@ function drawCourt(ctx, id, sport, angle, courtWidth, courtHeight) {
   ctx.restore();
 }
 
+// The surrounding landscape is traced in the same photograph coordinates as
+// both map views. Trees and houses are schematic symbols, not bookable venues.
+function drawExtendedLandscape(ctx) {
+  path(ctx, 'M0 0H832V588H0Z', '#c7dcb6');
+  path(ctx, 'M0 0H290L260 165L185 240L0 350Z', '#a9c99c');
+  path(ctx, 'M0 365L100 356L193 350L290 348L395 348L510 359L628 348L750 378L832 417V588H0Z', '#94b88d');
+  path(ctx, 'M0 425L114 389L255 401L420 399L585 389L735 437L832 471V588H0Z', '#789e7d');
+  path(ctx, 'M0 104L35 126L80 160L126 182Q165 204 164 249Q160 285 126 310L68 343L28 366L0 333Z', '#719782', '#5f8878', 2);
+  path(ctx, 'M0 111L35 134L78 169L122 190Q155 211 155 248Q152 278 120 302L64 334L27 356L0 324Z', '#4f7c70');
+  path(ctx, 'M0 464L78 427L102 474L75 588H0Z', '#b7c9a2');
+  path(ctx, 'M307 82L368 51L492 155L430 158L277 140Z', '#b7cfa6');
+  path(ctx, 'M345 0H832V265L731 237L599 165L474 66Z', '#b5cda3');
+}
+
+function drawOuterDetails(ctx) {
+  // Clip out the school so the extension cannot cover courts or buildings.
+  ctx.save();
+  ctx.beginPath(); ctx.rect(0, 0, 832, 588); ctx.rect(160, 162, 460.8, 241.92); ctx.clip('evenodd');
+  let seed = 9017;
+  const random = () => ((seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296);
+  for (let i = 0; i < 1700; i++) {
+    const x = random() * 832, y = random() * 588;
+    const southernForest = y > 365 + 35 * Math.sin(x / 90) && x > 95 && !(x > 650 && y > 435);
+    const villageTrees = x < 235 && y < 154;
+    const farTrees = x > 748 && y < 250;
+    if (!southernForest && !villageTrees && !farTrees) continue;
+    const r = 1.6 + random() * 2.7;
+    circle(ctx, x + .7, y + 1, r, '#31513d24');
+    circle(ctx, x, y, r, ['#668d70', '#749b75', '#8bb280', '#7ca57c'][i % 4]);
+    path(ctx, `M${x-r*.5} ${y}q0 ${-r*.55} ${r*.55} ${-r*.55}`, null, '#c8dcb17a', .45);
+  }
+  for (let row = 0; row < 13; row++) for (let col = 0; col < 15; col++) {
+    const x = col * 14 + (row % 2) * 5, y = row * 12;
+    if (x > 205 - row * 4 || x < 18 + row * 6 || random() < .18) continue;
+    ctx.save();ctx.translate(x,y);ctx.rotate(-.55);
+    rect(ctx,-4,-3,8,6,.5,'#eff0e3','#9aac94',.55);
+    path(ctx,'M-4 0H4',null,'#b4bda9',.5);ctx.restore();
+  }
+  for (let row = 0; row < 10; row++) for (let col = 0; col < 10; col++) {
+    const x = 655 + col * 17, y = 450 + row * 14;
+    if (x > 772 + row * 3 || random() < .32) continue;
+    ctx.save();ctx.translate(x,y);ctx.rotate(.25);
+    rect(ctx,-4,-3,8,6,.5,'#eff0e3','#9aac94',.55);
+    path(ctx,'M-4 0H4',null,'#b4bda9',.5);ctx.restore();
+  }
+  // Village lanes and the footpath west of the campus continue to the edges.
+  walk(ctx, 'M38-10L80 37L115 83L173 134L210 156', 2.5);
+  walk(ctx, 'M10 25L64 62L111 113L159 153', 2);
+  walk(ctx, 'M650 457L704 468L750 482L790 496L845 512', 2.4);
+  walk(ctx, 'M666 430L694 485L712 535L733 598', 2.4);
+  ctx.restore();
+}
+
 export function drawSchematicCampus(canvas) {
   canvas.width = 832 * 2;
   canvas.height = 588 * 2;
   const ctx = canvas.getContext('2d');
   if (!ctx) return;
   ctx.scale(2, 2);
-  ctx.fillStyle = '#dce9cc';
-  ctx.fillRect(0, 0, 832, 588);
+  drawExtendedLandscape(ctx);
+  ctx.save();
   ctx.translate(160, 162);
   ctx.scale(0.36, 0.36);
   ctx.lineCap = 'round';
@@ -288,5 +339,10 @@ export function drawSchematicCampus(canvas) {
   drawCourt(ctx, 'basketball-3', 'basketball', 0.2, 37, 24);
   drawCourt(ctx, 'workout-1', 'workout', 0.03, 15, 22);
   drawCourt(ctx, 'workout-2', 'workout', 0.03, 18, 22);
+  ctx.restore();
+  // Preserve the lake shoreline over the campus terrain extended into the margins.
+  path(ctx, 'M0 104L35 126L80 160L126 182Q165 204 164 249Q160 285 126 310L68 343L28 366L0 333Z', '#719782', '#5f8878', 2);
+  path(ctx, 'M0 111L35 134L78 169L122 190Q155 211 155 248Q152 278 120 302L64 334L27 356L0 324Z', '#4f7c70');
+  drawOuterDetails(ctx);
 }
 
