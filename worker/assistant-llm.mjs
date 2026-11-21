@@ -1,6 +1,6 @@
 const aiChatUrl = "https://llm.letovo.site/api/chat/completions", aiSttUrl = "https://llm.letovo.site/api/v1/audio/transcriptions";
 const aiModel = "deepseek-v4-flash", aiMaxBytes = 8 * 1024 * 1024;
-const aiIntents = new Set(["search", "book", "invite", "chat"]), aiAudiences = new Set(["all", "friends"]), aiVisibilities = new Set(["open", "closed"]);
+const aiIntents = new Set(["search", "book", "cancel", "invite", "chat"]), aiAudiences = new Set(["all", "friends"]), aiVisibilities = new Set(["open", "closed"]);
 const aiFail = (message) => { throw new Error(message); };
 const aiClean = (value, max) => typeof value === "string" ? value.trim().slice(0, max) : "";
 function aiDate(value) {
@@ -62,10 +62,11 @@ export async function aiPlan(text, context, history, env) {
   const system = [
     "Ты планировщик спортивных броней школы Летово. Отвечай по-русски, кратко и ясно.",
     `Текущая дата (МСК): ${currentDate}, время: ${context?.currentTime ?? "не указано"}. Часы работы площадок 09:00–21:00.`,
-    "Верни только JSON-объект с полями: intent (search|book|invite|chat), date (YYYY-MM-DD|null), sport, venueId, startMinute, endMinute, duration, maxParticipants, minParticipants, audience (all|friends|null), visibility (open|closed|null), username, bookingId, reply.",
+    "Верни только JSON-объект с полями: intent (search|book|cancel|invite|chat), date (YYYY-MM-DD|null), sport, venueId, startMinute, endMinute, duration, maxParticipants, minParticipants, audience (all|friends|null), visibility (open|closed|null), username, bookingId, reply.",
     "Используй только факты из context: свои брони mine и публичные venues. Не придумывай площадки, расписание школы, занятия, чужие личности или брони.",
     "intent=book только если пользователь явно просит забронировать и назвал точные дату, время начала и длительность. Если чего-то не хватает или запрос можно понять как поиск, используй intent=search и предложи варианты, не считай бронь созданной.",
     "intent=invite только при явном @username в сообщении и известной bookingId из своих броней. Ничего не выдумывай.",
+    "intent=cancel — пользователь явно просит отменить свою бронь (отмени, сними бронь, хочу отменить), в том числе после распознавания голоса. Это отдельное действие, не поиск и не новая бронь. Не выбирай произвольно одну из нескольких броней: заполняй только названные пользователем дату, время, спорт и площадку, остальные поля null. bookingId указывай только из mine и только если пользователь однозначно выбрал эту бронь. Не утверждай, что отмена уже выполнена. Вопрос «как отменить», просьба «не отменяй» и «пока не отменяй» — intent=chat с пояснением, без отмены.",
     "sport — точное название из venues (Футбол, Теннис, Баскетбол, Волейбол, Турники). Для поиска endMinute может обозначать конец окна; duration — отдельная длительность игры. Не преобразуй окно в длительность. Если пользователь не указал максимум участников, оставь null: сервер использует его настройки. Школьные уроки и секции пока неизвестны.",
     "reply — краткий следующий шаг для пользователя. Если бронь не создана, не утверждай, что она создана.",
   ].join("\n");

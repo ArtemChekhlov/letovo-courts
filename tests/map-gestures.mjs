@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { syncTelegramMapGestures } from '../public/telegram-gestures.mjs';
 import {
   MAP_MAX_WIDTH,
   mountMapGestures,
@@ -118,6 +119,9 @@ console.log('map-gestures: ok');
 // Exercise real event handlers with a minimal scrolling viewport, including taps
 // on court buttons and switching from a pinch back to a single-finger pan.
 {
+ const telegram={isVerticalSwipesEnabled:true,isVersionAtLeast:version=>version==='7.7',
+  disableVerticalSwipes(){this.isVerticalSwipesEnabled=false},enableVerticalSwipes(){this.isVerticalSwipesEnabled=true}};
+ assert.equal(syncTelegramMapGestures(telegram,true),true);
  const listeners=new Map(), classes=new Set();let mapWidth=800;
  const map={get offsetWidth(){return mapWidth},get offsetHeight(){return mapWidth*420/800}};
  const viewport={clientWidth:320,scrollLeft:100,scrollTop:50,classList:{add:x=>classes.add(x),remove:x=>classes.delete(x)},
@@ -133,8 +137,16 @@ console.log('map-gestures: ok');
  emit('pointerup',{pointerId:2,clientX:300});
  emit('pointermove',{clientX:80,clientY:80});assert.equal(viewport.scrollLeft,320);assert.equal(viewport.scrollTop,220,'Remaining finger continues panning');
  emit('pointercancel');assert.ok(!classes.has('is-dragging'));
+ assert.equal(telegram.isVerticalSwipesEnabled,false,'Telegram collapse gesture stays disabled after the pinch ends');
  assert.equal(emit('click').defaultPrevented,true,'No phantom court activation after pinch');
  assert.equal(emit('click',{detail:0}).defaultPrevented,false,'Keyboard activation stays enabled');
  emit('pointerdown',{target:button});emit('pointerup',{target:button});assert.equal(emit('click',{target:button}).defaultPrevented,false,'Next deliberate tap works immediately');
+ emit('pointerdown');emit('pointermove',{clientX:50,clientY:70});assert.equal(telegram.isVerticalSwipesEnabled,false);emit('pointerup');
+ syncTelegramMapGestures(telegram,false);assert.equal(telegram.isVerticalSwipesEnabled,true,'Native swipes restored off the map');
+ syncTelegramMapGestures(telegram,true);assert.equal(telegram.isVerticalSwipesEnabled,false,'Returning to the map disables native swipes again');
  emit('wheel',{ctrlKey:true,deltaY:1000,clientX:100,clientY:100});assert.equal(mapWidth,320,'Trackpad pinch clamps to overview');
 }
+
+assert.equal(syncTelegramMapGestures(null,true),false);
+assert.equal(syncTelegramMapGestures({},true),false);
+assert.equal(syncTelegramMapGestures({isVersionAtLeast:()=>false,disableVerticalSwipes(){throw new Error('unsupported')}},true),false);

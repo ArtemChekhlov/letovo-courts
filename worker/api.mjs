@@ -525,11 +525,14 @@ async function confirmAttendance(db, id, data, now) {
 
 async function cancelBooking(db, id, data, now) {
   const bookingId = requiredId(data.bookingId);
-  const canceled = await statement(db, `DELETE FROM bookings WHERE id = ? AND host_id = ? AND starts_at > ? RETURNING id`,
-    bookingId, id, now).first();
-  if (canceled) return;
+  const revision = data.revision;
+  if (revision !== undefined && (!Number.isInteger(revision) || revision < 0 || revision > 99999)) throw new RequestError(400, "Обнови бронь перед отменой.");
+  const canceled = await statement(db, `DELETE FROM bookings WHERE id = ? AND host_id = ? AND starts_at > ?
+    AND (? IS NULL OR revision = ?) RETURNING id`, bookingId, id, now, revision ?? null, revision ?? null).first();
+  if (canceled) return true;
   const existing = await statement(db, `SELECT 1 FROM bookings WHERE id = ?`, bookingId).first();
-  if (existing) throw new RequestError(409, "Эту бронь нельзя отменить.");
+  if (existing) throw new RequestError(409, "Бронь изменилась или уже началась. Обнови её перед отменой.");
+  return false;
 }
 
 async function requestJoin(db, id, data, now) {
@@ -718,7 +721,7 @@ async function performAction(db, id, date, action, data, now) {
     case "finish": return finishBooking(db, id, data, now);
     case "extend": return extendBooking(db, id, data, now);
     case "confirmAttendance": return confirmAttendance(db, id, data, now);
-    case "cancel": return cancelBooking(db, id, data, now);
+    case "cancel": await cancelBooking(db, id, data, now); return;
     case "join": return requestJoin(db, id, data, now);
     case "joinWaitlist": return joinWaitlist(db, id, data, now);
     case "leaveWaitlist": return leaveWaitlist(db, id, data);
@@ -1261,7 +1264,7 @@ export function assistantServices(env) {
     if (!user) return {profile:{profileComplete:false},mine:[],venues:VENUES.map(({id,name,sport})=>({id,name,sport})),currentDate:today()};
     const data = await state(env.DB,userId,date,Date.now());
     return {profile:{profileComplete:profileComplete(user),bookingPreferences:bookingPreferences(user.booking_preferences)},
-      mine:data.mine.filter(game=>timeAt(game.date,game.endMinute)>Date.now()).map(({id,venueId,date,startMinute,endMinute,visibility,relation})=>({id,venueId,date,startMinute,endMinute,visibility,relation})),
+      mine:data.mine.filter(game=>timeAt(game.date,game.endMinute)>Date.now()).map(({id,venueId,date,startMinute,endMinute,visibility,relation,revision})=>({id,venueId,date,startMinute,endMinute,visibility,relation,revision})),
       venues:VENUES.map(({id,name,sport})=>({id,name,sport})),currentDate:today()};
   }
   async function search(userId, criteria = {}) {
@@ -1323,5 +1326,18 @@ export function assistantServices(env) {
     const response=await sendNotification(env,target.id,`Тебя приглашают на игру.\n${venueNames.get(booking.venue_id)} · ${whenRussian.format(booking.starts_at)}–${joinTimeRussian.format(booking.ends_at)} (МСК).\nУчастие подтвердит организатор.`,{reply_markup:{inline_keyboard:[[{text:'Открыть приглашение',url:`https://t.me/LetovoSportBot?startapp=game_${booking.id}`}]]}},'optional');
     return {sent:response.ok&&!response.skipped,message:response.skipped?'Получатель отключил приглашения.':response.ok?'Приглашение отправлено.':'Не удалось доставить приглашение. Получателю нужно запустить бота.'};
   }
-  return {snapshot,search,book,invite,send:(chatId,text,options)=>sendBotMessage(env,chatId,text,options),telegram:(method,payload)=>callTelegramBotApi(env,method,payload)};
+  async function cancel(userId, { bookingId, revision }) {
+    const row = await statement(env.DB, 'SELECT host_id, revision FROM bookings WHERE id = ?', requiredId(bookingId)).first();
+    if (!row) return { canceled: false, message: 'Бронь уже отменена или недоступна.' };
+    if (row.host_id !== userId) throw new RequestError(403, 'Отменить можно только свою бронь.');
+    if (!Number.isInteger(revision) || revision !== row.revision) throw new RequestError(409, 'Игра изменилась. Уточни бронь перед отменой.');
+    const now = Date.now();
+    const canceled = await cancelBooking(env.DB, userId, { bookingId, revision }, now);
+    await reconcileWaitlist(env.DB, now);
+    await dispatchWaitlistNotices(env, now);
+    await dispatchBookingEvents(env, now);
+    await runVenueWatches(env, now);
+    return { canceled, message: canceled ? 'Бронь отменена. Площадка снова свободна.' : 'Бронь уже отменена.' };
+  }
+  return {snapshot,search,book,cancel,invite,send:(chatId,text,options)=>sendBotMessage(env,chatId,text,options),telegram:(method,payload)=>callTelegramBotApi(env,method,payload)};
 }

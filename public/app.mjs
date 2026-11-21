@@ -5,6 +5,7 @@ import { mountGameSearch } from './search.mjs';
 import { drawProgressWheel } from './progress-wheel.mjs';
 import { clampMapWidth, mountMapGestures, zoomAround } from './map-gestures.mjs';
 import { pendingNotifications } from './notifications.mjs';
+import { syncTelegramMapGestures } from './telegram-gestures.mjs';
 
 const telegram = window.Telegram?.WebApp;
 const isDemo = !telegram?.initData && (!telegram?.platform || telegram.platform === 'unknown');
@@ -51,6 +52,7 @@ let botWriteAccess = Boolean(telegram?.initDataUnsafe?.user?.allows_write_to_pm)
 telegram?.ready?.();
 if (!isDemo) {
   telegram?.expand?.();
+  syncTelegramMapGestures(telegram, true);
   telegram?.setHeaderColor?.('#142019');
   telegram?.setBackgroundColor?.('#142019');
   telegram?.BackButton?.onClick(() => {
@@ -722,6 +724,7 @@ function resetBackButton() {
 
 function setTab(next) {
   tab = next;
+  if (!isDemo) syncTelegramMapGestures(telegram, tab === 'map');
   closeSchedule(false);
   for (const name of tabNames) $(`view-${name}`).hidden = name !== tab;
   for (const button of document.querySelectorAll('.dock [data-tab], #notifications-button')) {

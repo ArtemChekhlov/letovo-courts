@@ -7,7 +7,7 @@ const known = new Map([
   ['/', ['index.html', 'text/html']],
   ['/index.html', ['index.html', 'text/html']],
   ...['style', 'search'].map((name) => [`/${name}.css`, [`${name}.css`, 'text/css']]),
-  ...['app', 'domain', 'demo', 'campus', 'search', 'progress-wheel', 'notifications', 'map-gestures'].map((name) => [`/${name}.mjs`, [`${name}.mjs`, 'text/javascript']]),
+  ...['app', 'domain', 'demo', 'campus', 'search', 'progress-wheel', 'notifications', 'map-gestures', 'telegram-gestures'].map((name) => [`/${name}.mjs`, [`${name}.mjs`, 'text/javascript']]),
 ]);
 
 createServer(async (req, res) => {
