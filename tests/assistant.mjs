@@ -41,12 +41,13 @@ let modelCalls=0,voiceCalls=0,plan={intent:'search',date:day,sport:'Теннис
 globalThis.fetch=async(url,options={})=>{
  url=String(url);
  if(url==='https://llm.letovo.site/api/chat/completions'){
+  assert.equal(options.redirect,'manual','Workers supports manual redirects, never error/follow with a bearer key');
   modelCalls++;const payload=JSON.parse(options.body);assert.equal(payload.model,'deepseek-v4-flash');assert.equal(options.headers.Authorization,'Bearer fixture-school-key');
   assert.ok(!JSON.stringify(payload.messages).includes('fixture_43'),'No other player identifiers in model context');
   return Response.json({choices:[{message:{content:typeof plan==='string'?plan:JSON.stringify(plan)},finish_reason:'stop'}]});
  }
- if(url==='https://llm.letovo.site/api/v1/audio/transcriptions'){voiceCalls++;assert.ok(options.body instanceof FormData);return Response.json({text:'Найди теннис завтра на час'});}
- if(url.includes('/file/bot'))return new Response(new Uint8Array([1,2,3]),{headers:{'Content-Type':'audio/ogg'}});
+ if(url==='https://llm.letovo.site/api/v1/audio/transcriptions'){assert.equal(options.redirect,'manual');voiceCalls++;assert.ok(options.body instanceof FormData);return Response.json({text:'Найди теннис завтра на час'});}
+ if(url.includes('/file/bot')){assert.equal(options.redirect,'manual');return new Response(new Uint8Array([1,2,3]),{headers:{'Content-Type':'audio/ogg'}});}
  const method=url.split('/').at(-1),body=JSON.parse(options.body);messages.push({method,body});
  return Response.json({ok:true,result:method==='getFile'?{file_path:'voice/test.ogg'}:method==='getChatMember'?{status:body.user_id===42?'administrator':'member'}:{message_id:messages.length}});
 };

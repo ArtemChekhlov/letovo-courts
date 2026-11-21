@@ -70,7 +70,7 @@ export async function aiPlan(text, context, history, env) {
     "reply — краткий следующий шаг для пользователя. Если бронь не создана, не утверждай, что она создана.",
   ].join("\n");
   const response = await fetch(aiChatUrl, {
-    method: "POST", redirect: "error", signal: AbortSignal.timeout(60000),
+    method: "POST", redirect: "manual", signal: AbortSignal.timeout(60000),
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${env.LETOVO_API_KEY}` },
     body: JSON.stringify({ model: aiModel, messages: [{ role: "system", content: system }, { role: "system", content: `Context: ${safeContext}` }, ...safeHistory, { role: "user", content: aiClean(text, 4000) }], stream: false, max_tokens: 4096, reasoning_effort: "low", response_format: { type: "json_object" } }),
   }).catch(() => aiFail("Ассистент временно недоступен."));
@@ -90,7 +90,7 @@ export async function aiTranscribe(voice, env, telegram) {
   if (typeof voice?.file_id !== "string" || !voice.file_id) aiFail("Не удалось получить голосовое сообщение.");
   const info = await telegram("getFile", { file_id: voice.file_id }), filePath = info?.result?.file_path;
   if (!info?.ok || typeof filePath !== "string" || !filePath || filePath.length > 500 || filePath.startsWith("/") || filePath.includes("..") || !/^[A-Za-z0-9_./-]+$/.test(filePath)) aiFail("Не удалось получить голосовое сообщение.");
-  const fileResponse = await fetch(`https://api.telegram.org/file/bot${env.TELEGRAM_BOT_TOKEN}/${filePath}`, { redirect: "error", signal: AbortSignal.timeout(60000) }).catch(() => aiFail("Не удалось скачать голосовое сообщение."));
+  const fileResponse = await fetch(`https://api.telegram.org/file/bot${env.TELEGRAM_BOT_TOKEN}/${filePath}`, { redirect: "manual", signal: AbortSignal.timeout(60000) }).catch(() => aiFail("Не удалось скачать голосовое сообщение."));
   if (!fileResponse.ok) aiFail("Не удалось скачать голосовое сообщение.");
   const declared = Number(fileResponse.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > aiMaxBytes) aiFail("Голосовое сообщение больше 8 МБ.");
@@ -98,7 +98,7 @@ export async function aiTranscribe(voice, env, telegram) {
   if (bytes.byteLength > aiMaxBytes) aiFail("Голосовое сообщение больше 8 МБ.");
   const form = new FormData();
   form.append("file", new Blob([bytes], { type: "audio/ogg" }), "voice.ogg");
-  const response = await fetch(aiSttUrl, { method: "POST", redirect: "error", signal: AbortSignal.timeout(60000), body: form, headers: { Authorization: `Bearer ${env.LETOVO_API_KEY}` } }).catch(() => aiFail("Распознавание речи временно недоступно."));
+  const response = await fetch(aiSttUrl, { method: "POST", redirect: "manual", signal: AbortSignal.timeout(60000), body: form, headers: { Authorization: `Bearer ${env.LETOVO_API_KEY}` } }).catch(() => aiFail("Распознавание речи временно недоступно."));
   if (!response.ok) aiFail("Распознавание речи временно недоступно.");
   const data = await response.json().catch(() => null), result = aiClean(data?.text, 4000);
   if (!result) aiFail("Не удалось распознать речь. Напиши запрос текстом.");
