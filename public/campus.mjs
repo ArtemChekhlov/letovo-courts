@@ -142,18 +142,9 @@ function building(ctx, outline, roof = '#f2eee1') {
 }
 
 function drawBuildings(ctx) {
-  // Original, simplified three-wing outline, checked against the architects' site
-  // plan (ATRIUM / Atelier PRO) and positioned using the user's campus reference.
-  // The west sports hall, northeast classrooms and southern wing meet at an
-  // enclosed atrium; there is no open courtyard or equipment drawn on the roof.
-  const school = 'M566 174L625 195L643 177Q647 173 652 175L711 205Q730 216 744 236L810 207Q814 205 817 209L834 231Q836 234 832 237L771 285Q760 295 758 312L746 393L697 392L695 321Q694 307 678 304L605 298Q578 292 554 283L532 274Z';
-  building(ctx, school, '#d8deda');
-  // Broad, quiet roof planes make the three wings readable at phone scale.
-  path(ctx, 'M569 179L620 198L590 282L538 271Z', '#f8f4e8', '#b0b4a1', 1);
-  path(ctx, 'M649 181L707 210Q725 221 734 240L700 267L617 285L600 281L629 200Z', '#e8e9e0');
-  path(ctx, 'M744 243L812 212L828 233L765 283Q750 296 748 312L738 385L704 385L702 319Q701 300 680 297L626 291L701 276Z', '#f5f1e5');
-  // Roof junctions are thin, continuous architectural seams.
-  path(ctx, 'M624 199L596 283M737 244L702 274L681 297', null, '#b3beb4', 1.2);
+  // One continuous white footprint, without internal roof planes or seams.
+  const school = 'M566 174L625 195L647 175L711 205L744 236L814 207L834 234L771 285L758 312L746 393L697 392L695 321L678 304L605 298L554 283L532 274Z';
+  path(ctx, school, '#ffffff', '#a4ad98', 1.2);
   building(ctx, 'M277 214L300 225L280 279L255 307L238 293L255 249Z');
   building(ctx, 'M359 190L387 195L385 248L378 284L352 284L354 244Z');
   building(ctx, 'M437 166L461 183L476 246L451 267L433 226L426 191Z');
