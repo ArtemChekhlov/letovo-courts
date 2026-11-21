@@ -114,7 +114,7 @@ await action('removeWatch',{watchId:watch.id},'43');assert.equal(sqlite.prepare(
 await action('removeWatch',{watchId:watch.id});assert.equal(sqlite.prepare('SELECT count(*) n FROM venue_watches').get().n,4);
 // Successful bookings remember preferences, isolated per player.
 reset();r=await future('tennis-2',800,845,{audience:'friends',minParticipants:2,maxParticipants:6});assert.equal(r.status,200);
-assert.deepEqual(r.body.profile.bookingPreferences,{duration:45,maxParticipants:6,minParticipants:2,audience:'friends',visibility:'open'});
+assert.deepEqual(r.body.profile.bookingPreferences,{duration:45,maxParticipants:6,minParticipants:2,audience:'friends',visibility:'open',gameFormat:'casual',skillLevel:'any'});
 r=await call('state',{},'43');assert.equal(r.body.profile.bookingPreferences.maxParticipants,4);
 Date.now=realNow;
 console.log('Moves/watches passed: durable cancellation, rollback, roster preservation, revisions, collision/chain guards, stale replies, watches, ownership, quota, deduplication and saved defaults');
