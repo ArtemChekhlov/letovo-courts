@@ -1,3 +1,4 @@
+import { drawSatelliteCampus } from './campus-satellite.mjs';
 import { drawSchematicCampus } from './campus-schematic.mjs';
 import { MAP_CENTER, MAP_WORLD_SCALE, SATELLITE_HEIGHT, SATELLITE_WIDTH, pins } from './campus.mjs';
 import { demoBooking, demoPlayerProfile, demoRequest, demoWatch } from './demo.mjs';
@@ -1697,6 +1698,7 @@ $('pins').innerHTML = VENUES.map((place) => {
 }).join('');
 $('venue-count').textContent = `${VENUES.length} ${plural(VENUES.length, ['площадка', 'площадки', 'площадок'])}`;
 $('mode').hidden = !isDemo;
+void drawSatelliteCampus($('campus')).catch(() => message('Не удалось загрузить спутниковую карту. Попробуй вид «Схема».'));
 let savedMapStyle = 'satellite';
 try { savedMapStyle = localStorage.getItem('letovo-fit-map-style') ?? 'satellite'; } catch {}
 setMapStyle(savedMapStyle, false);

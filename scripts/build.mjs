@@ -11,6 +11,9 @@ const assetFiles = (await readdir(new URL('public/', root))).filter((name) => /\
 const files = await Promise.all(assetFiles.map(async (name) => [`/${name}`, await read(`public/${name}`)]));
 files.push(['/brand/letovofit-avatar.png', { base64: (await readFile(new URL('public/brand/letovofit-avatar.png', root))).toString('base64'), type: 'image/png' }]);
 files.push(['/maps/letovo-satellite.jpg', { base64: (await readFile(new URL('public/maps/letovo-satellite.jpg', root))).toString('base64'), type: 'image/jpeg' }]);
+for (const name of ['letovo-original.png', 'letovo-detail.png', 'letovo-marker-repair.jpg']) {
+  files.push([`/maps/${name}`, { base64: (await readFile(new URL(`public/maps/${name}`, root))).toString('base64'), type: name.endsWith('.png') ? 'image/png' : 'image/jpeg' }]);
+}
 const domain = await read('public/domain.mjs');
 const api = await read('worker/api.mjs');
 const entry = await read('worker/index.mjs');
