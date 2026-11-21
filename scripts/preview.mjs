@@ -7,7 +7,7 @@ const known = new Map([
   ['/', ['index.html', 'text/html']],
   ['/index.html', ['index.html', 'text/html']],
   ['/maps/letovo-satellite.jpg', ['maps/letovo-satellite.jpg', 'image/jpeg']],
-  ...['letovo-schematic-generated.jpg', 'letovo-satellite-upscaled.jpg', 'letovo-original.png', 'letovo-detail.png', 'letovo-marker-repair.jpg'].map(name => [`/maps/${name}`, [`maps/${name}`, name.endsWith('.png') ? 'image/png' : 'image/jpeg']]),
+  ...['letovo-schematic-flat.jpg', 'letovo-satellite-upscaled.jpg', 'letovo-original.png', 'letovo-detail.png', 'letovo-marker-repair.jpg'].map(name => [`/maps/${name}`, [`maps/${name}`, name.endsWith('.png') ? 'image/png' : 'image/jpeg']]),
   ['/brand/letovofit-avatar.png', ['brand/letovofit-avatar.png', 'image/png']],
   ...['style', 'search'].map((name) => [`/${name}.css`, [`${name}.css`, 'text/css']]),
   ...['app', 'domain', 'demo', 'campus', 'campus-schematic', 'campus-satellite', 'search', 'progress-wheel', 'notifications', 'map-gestures', 'telegram-gestures'].map((name) => [`/${name}.mjs`, [`${name}.mjs`, 'text/javascript']]),

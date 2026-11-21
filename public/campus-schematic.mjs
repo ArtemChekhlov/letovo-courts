@@ -313,7 +313,7 @@ function drawOuterDetails(ctx) {
   ctx.restore();
 }
 
-function drawSchematicFallback(canvas) {
+export function drawSchematicFallback(canvas) {
   canvas.width = 832 * 2;
   canvas.height = 588 * 2;
   const ctx = canvas.getContext('2d');
@@ -353,7 +353,7 @@ function loadGeneratedSchematic() {
     const photo = new Image();
     photo.onload = () => resolve(photo);
     photo.onerror = () => reject(new Error('Illustrated map unavailable'));
-    photo.src = new URL('./maps/letovo-schematic-generated.jpg', import.meta.url).href;
+    photo.src = new URL('./maps/letovo-schematic-flat.jpg', import.meta.url).href;
   });
   return generatedSchematicPhoto;
 }
