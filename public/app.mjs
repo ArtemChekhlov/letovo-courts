@@ -162,12 +162,12 @@ function audienceText(booking) {
 }
 
 function formatText(booking) {
-  return `${gameFormatName(booking?.gameFormat)} · ${skillLevelName(booking?.skillLevel ?? 'any', true)}`;
+  return `${gameFormatName(booking?.gameFormat)} · ${skillLevelName(booking?.skillLevel ?? 'any', true, venueFor(booking?.venueId)?.sport)}`;
 }
 
 function formatBadges(booking, showAny = false) {
   if (!showAny && (!booking?.skillLevel || booking.skillLevel === 'any') && (!booking?.gameFormat || booking.gameFormat === 'casual')) return '';
-  return `<span class="game-format">${esc(gameFormatName(booking?.gameFormat))}</span><span class="game-skill">${esc(skillLevelName(booking?.skillLevel ?? 'any', true))}</span>`;
+  return `<span class="game-format">${esc(gameFormatName(booking?.gameFormat))}</span><span class="game-skill">${esc(skillLevelName(booking?.skillLevel ?? 'any', true, venueFor(booking?.venueId)?.sport))}</span>`;
 }
 
 function liveHostActions(booking) {
@@ -566,7 +566,7 @@ function sportsSkillsPanel() {
     <p class="hint">Это субъективная оценка для подбора игр. Она не влияет на XP и достижения за сыгранные игры.</p>
     <div class="sports-skills-grid">${SPORTS.map((sport) => `<label class="sport-skill-field"><span>${icon(sport.icon)}${esc(sport.name)}</span>
       <select data-action="sport-skill" data-sport="${esc(sport.name)}" aria-label="Уровень: ${esc(sport.name)}">
-        ${SKILL_LEVELS.map((level) => `<option value="${level.id}" ${(skills[sport.name] ?? 'any') === level.id ? 'selected' : ''}>${esc(level.id === 'any' ? 'Не указан' : level.name)}</option>`).join('')}
+        ${SKILL_LEVELS.map((level) => `<option value="${level.id}" ${(skills[sport.name] ?? 'any') === level.id ? 'selected' : ''}>${esc(level.id === 'any' ? 'Не указан' : skillLevelName(level.id, false, sport.name))}</option>`).join('')}
       </select></label>`).join('')}</div>
     ${state.profile.showSportsProgress === false ? '<p class="hint">Прогресс скрыт: другие игроки не увидят твои уровни, пока видимость выключена.</p>' : ''}
   </section>`;
@@ -610,7 +610,7 @@ function sportsProfileMarkup(player, progress, achievements) {
       <span class="profile-avatar" style="--team:${team?.color ?? '#9db294'}">${avatarMarkup(player)}</span>
       <div><h3>${esc(title)}</h3>${handle && handle !== title ? `<p>${esc(handle)}</p>` : ''}${team ? `<small>${esc(team.name)}</small>` : ''}</div>
     </div>
-    ${player.progressVisible !== false ? `<div class="profile-sports-skills">${SPORTS.map((sport) => `<span>${icon(sport.icon)}<b>${esc(sport.name)}</b><small>${esc(skills[sport.name] ? skillLevelName(skills[sport.name]) : 'Не указан')}</small></span>`).join('')}</div>` : ''}
+    ${player.progressVisible !== false ? `<div class="profile-sports-skills">${SPORTS.map((sport) => `<span>${icon(sport.icon)}<b>${esc(sport.name)}</b><small>${esc(skills[sport.name] ? skillLevelName(skills[sport.name], false, sport.name) : 'Не указан')}</small></span>`).join('')}</div>` : ''}
     ${progress ? `<section class="sport-profile-stats">
       <div><span>Общий уровень</span><strong>${progress.level}</strong></div>
       <div><span>Сыграно игр</span><strong>${progress.totalGames}</strong></div>
@@ -1030,7 +1030,7 @@ function showBookingEditor(draft, free) {
         ${GAME_FORMATS.map((format) => `<label><input type="radio" name="gameFormat" value="${format.id}" ${gameFormat === format.id ? 'checked' : ''}><span>${esc(format.name)}</span></label>`).join('')}
       </fieldset>
       <fieldset class="format-options"><legend>Уровень участников</legend>
-        ${SKILL_LEVELS.map((level) => `<label><input type="radio" name="skillLevel" value="${level.id}" ${skillLevel === level.id ? 'checked' : ''}><span>${esc(skillLevelName(level.id, true))}</span></label>`).join('')}
+        ${SKILL_LEVELS.map((level) => `<label><input type="radio" name="skillLevel" value="${level.id}" ${skillLevel === level.id ? 'checked' : ''}><span>${esc(skillLevelName(level.id, true, place.sport))}</span></label>`).join('')}
       </fieldset>
       <div id="open-game-options"${visibility === 'closed' ? ' hidden' : ''}>
         <fieldset class="audience-options"><legend>Кому открыта игра</legend>
@@ -1056,7 +1056,7 @@ function refreshBookingSummary() {
   const summary = $('booking-options-summary');
   if (!form || !summary) return;
   const data = new FormData(form);
-  const format = `${gameFormatName(data.get('gameFormat'))} · ${skillLevelName(data.get('skillLevel'), true)}`;
+  const format = `${gameFormatName(data.get('gameFormat'))} · ${skillLevelName(data.get('skillLevel'), true, venueFor(dialogState?.venueId)?.sport)}`;
   summary.textContent = dialogState?.visibility === 'closed' ? `Закрытая бронь · ${format} · Настройки`
     : `${data.get('audience') === 'friends' ? 'Для друзей' : 'Для всех'} · минимум ${data.get('minParticipants')} · ${format} · Настройки`;
 }

@@ -46,7 +46,10 @@ export function sportsSkills(value) {
     .filter(([sport, skill]) => sportNames.has(sport) && skillLevelIds.has(skill) && skill !== 'any'));
 }
 
-export function skillLevelName(id, gameContext = false) {
+export function skillLevelName(id, gameContext = false, sport = '') {
+  if (sport === 'Турники') return (gameContext
+    ? {any:'Любой уровень',beginner:'Начинающие',intermediate:'Средний уровень',advanced:'Продвинутые'}
+    : {any:'Любой уровень',beginner:'Начинаю тренироваться',intermediate:'Регулярно тренируюсь',advanced:'Продвинутый уровень'})[id] ?? 'Любой уровень';
   if (gameContext) return ({ any: 'Любой уровень', beginner: 'Новичкам можно', intermediate: 'Уверенный уровень', advanced: 'Опытные игроки' })[id] ?? 'Любой уровень';
   return SKILL_LEVELS.find((level) => level.id === id)?.name ?? SKILL_LEVELS[0].name;
 }

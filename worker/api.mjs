@@ -915,7 +915,7 @@ async function gameCardPayload(env, card, now) {
   const name = (p) => {const full=displayName(p);return p.username && full!==`@${p.username}` ? `${full} (@${p.username})` : full;};
   const phase = row.ends_at <= now ? 'Игра завершена' : row.starts_at <= now ? 'Игра идёт' : 'Предстоящая игра';
   const format = GAME_FORMATS.find(item=>item.id===row.game_format)?.name ?? 'Спокойно поиграть';
-  const skill = skillLevelName(row.skill_level,true);
+  const skill = skillLevelName(row.skill_level,true,VENUES.find(venue=>venue.id===row.venue_id)?.sport);
   const roster = [name(row), ...members.results.map(name)];
   if (row.participant_count>roster.length) roster.push(`и ещё ${row.participant_count-roster.length}`);
   const lines = [venueNames.get(row.venue_id)??'Спортивная площадка',
