@@ -251,7 +251,9 @@ export async function handleAiUpdate(update, env, services) {
     } };
   }
   let stage = 'dispatch';
-  const deadline = Date.now() + (guest ? 30_000 : 65_000);
+  // Allow the planner's full 60-second network timeout, with a small budget
+  // for profile/history lookup before the request starts, also in guest chats.
+  const deadline = Date.now() + 65_000;
   const extra = { ...(message.message_thread_id ? { message_thread_id: message.message_thread_id } : {}) };
   try {
     if (group && await aiGroupCommand(message, text, env, services)) return true;
