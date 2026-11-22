@@ -333,7 +333,7 @@ dialog::backdrop{background:#0c180fc2}
   .dock{width:min(100%,480px);justify-content:space-between;padding:4px;gap:3px}.dock-button{flex:1;min-width:0;justify-content:center;flex-direction:column;gap:3px;padding:5px 3px;font-size:10px;min-height:48px}
   .schedule-card{position:fixed;display:none;z-index:7;left:0;right:0;bottom:0;max-height:86vh;max-height:min(86dvh,calc(100dvh - var(--safe-top) - 8px));border-radius:21px 21px 0 0;padding:8px calc(14px + var(--safe-right)) calc(11px + var(--safe-bottom)) calc(14px + var(--safe-left));box-shadow:0 -10px 55px #0e1e13a0;overflow-y:auto;overscroll-behavior:contain}
   .schedule-open{overflow:hidden}.schedule-open .schedule-card{display:flex}.schedule-open .drawer-backdrop{display:block;background:#071b11ad;border:0;position:fixed;inset:0;z-index:6}
-  .drawer-handle{display:block;align-self:center;height:4px;flex:none;width:34px;border-radius:5px;background:#aabaaa;margin-bottom:4px}
+  .drawer-handle{display:grid;place-items:center;align-self:center;flex:none;width:76px;height:32px;margin-top:-8px;color:#aabaaa;touch-action:none;cursor:grab;user-select:none}
   .schedule-head .close-schedule{display:grid;margin-left:auto;flex:none}
   .schedule-head,.schedule-date,.date-strip,.slot-label,.schedule-key{flex:none}
   .schedule-head h2{font-size:20px}
@@ -485,3 +485,12 @@ dialog::backdrop{background:#0c180fc2}
 .booking-weather small{display:block;margin-top:7px;color:#53644e;font-size:12px}.booking-weather a{color:#315c43;text-decoration:underline;text-underline-offset:2px}
 .booking-weather[data-status="warning"]{background:#fff0d3;border-color:#d5ac61;color:#69471b}.booking-weather[data-status="warning"] small{color:#735a36}
 .booking-weather[data-status="unavailable"],.booking-weather[data-status="invalid"]{background:#edf0e7;color:#5a6955}
+
+@media(max-width:760px){
+  .schedule-card.is-sheet-dragging{transition:none;will-change:transform;user-select:none}
+  .is-sheet-dragging .drawer-handle{cursor:grabbing}
+  .schedule-card.is-sheet-settling{transition:transform 220ms cubic-bezier(.22,.75,.25,1);will-change:transform}
+  .schedule-open .drawer-backdrop{transition:opacity 220ms ease}
+  .schedule-open:has(.is-sheet-dragging) .drawer-backdrop{transition:none}
+}
+@media(prefers-reduced-motion:reduce){.schedule-card.is-sheet-settling,.schedule-open .drawer-backdrop{transition:none}}

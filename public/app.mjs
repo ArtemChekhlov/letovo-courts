@@ -1,3 +1,4 @@
+import { mountScheduleDrawer } from './schedule-drawer.mjs';
 import { mountBookingWeather } from './weather-ui.mjs';
 import { drawSatelliteCampus } from './campus-satellite.mjs';
 import { drawSchematicCampus } from './campus-schematic.mjs';
@@ -17,6 +18,7 @@ const tabNames = ['map', 'mine', 'friends', 'notifications', 'profile', 'setting
 const $ = (id) => document.getElementById(id);
 const appDialog = $('dialog');
 const schedule = $('schedule-card');
+let scheduleDrawer = null;
 const sheetBackground = document.querySelectorAll('[data-sheet-background]');
 const mobile = matchMedia('(max-width: 760px)');
 const weekday = new Intl.DateTimeFormat('ru-RU', { weekday: 'long', timeZone: 'UTC' });
@@ -796,6 +798,7 @@ function selectVenue(id, control) {
   renderMap();
   revealVenue(id);
   if (mobile.matches) {
+    scheduleDrawer?.reset();
     scheduleTarget = control;
     document.body.classList.add('schedule-open');
     sheetBackground.forEach((element) => { element.inert = true; });
@@ -900,6 +903,7 @@ function resizeMap() {
 }
 
 function closeSchedule(restore = true) {
+  scheduleDrawer?.reset();
   if (!document.body.classList.contains('schedule-open')) return;
   document.body.classList.remove('schedule-open');
   sheetBackground.forEach((element) => { element.inert = false; });
@@ -1769,3 +1773,7 @@ const gameSearch = mountGameSearch($('game-search'), {
 renderMap();
 revealVenue(venue.id);
 void loadDay(true);
+
+scheduleDrawer = mountScheduleDrawer({sheet:schedule, handle:document.querySelector('.drawer-handle'),
+  backdrop:document.querySelector('.drawer-backdrop'),
+  isEnabled:() => mobile.matches && document.body.classList.contains('schedule-open'), onClose:closeSchedule});
