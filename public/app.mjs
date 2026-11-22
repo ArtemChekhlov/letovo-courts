@@ -1,3 +1,4 @@
+import { mountDateTimeControls } from './date-time-controls.mjs';
 import { mountScheduleDrawer } from './schedule-drawer.mjs';
 import { mountBookingWeather } from './weather-ui.mjs';
 import { drawSatelliteCampus } from './campus-satellite.mjs';
@@ -303,6 +304,7 @@ function renderSchedule({ reset = false } = {}) {
   $('date-long').textContent = longDate.format(toDate(date));
   const min = today();
   const max = moveDate(min, 14);
+  $('schedule-calendar').min = min; $('schedule-calendar').max = max; $('schedule-calendar').value = date;
   document.querySelector('[data-action="day-before"]').disabled = date <= min;
   document.querySelector('[data-action="day-after"]').disabled = date >= max;
   const offset = Math.max(0, Math.min(8, Math.round((toDate(date) - toDate(min)) / 86400000) - 3));
@@ -918,6 +920,7 @@ function openDialog(markup, details = null) {
   appDialog.classList.toggle('achievements-dialog', Boolean(details?.achievements));
   appDialog.classList.toggle('sports-dialog', Boolean(details?.sportsProgress));
   $('dialog-content').innerHTML = markup;
+  mountDateTimeControls($('dialog-content'));
   appDialog.scrollTop = 0;
   if (!appDialog.open) appDialog.showModal();
   syncTelegramSubmit();
@@ -1066,7 +1069,7 @@ function showRescheduleForm(id) {
   if (!game || game.relation !== 'mine' || startsAt(game) <= Date.now()) return;
   openDialog(`${dialogHead('Перенести игру')}<p class="dialog-p">${esc(venueFor(game.venueId).name)} · Сейчас ${dateLine(game)}</p>
     <p class="dialog-p">Состав и заявки сохранятся. Участники получат новое время и смогут подтвердить участие заново. Проверим расписание площадки и каждого участника.</p>
-    <form id="reschedule-time-form" class="booking-time-form" novalidate>
+    <form id="reschedule-time-form" class="booking-time-form" data-duration-limit="${bookingDurationLimit(game.venueId)}" novalidate>
       <label class="booking-date-field">Новая дата<input name="date" type="date" required min="${today()}" max="${moveDate(today(),14)}" value="${game.date}"></label>
       <div class="time-fields"><label>Начало<input name="start" type="time" step="60" value="${minuteText(game.startMinute)}" required></label><label>Конец<input name="end" type="time" step="60" value="${minuteText(game.endMinute)}" required></label></div>
       <p class="dialog-p">Время по Москве. До ${bookingDurationLimit(game.venueId)} минут.</p>
@@ -1535,7 +1538,7 @@ document.addEventListener('click', (event) => {
       const duration = Number(button.dataset.minutes);
       if (form && Number.isInteger(start) && Number.isInteger(duration)) {
         if (start + duration > CLOSE_MINUTE) showDialogError('Этот промежуток заканчивается после 21:00.');
-        else { form.elements.end.value = minuteText(start + duration); void bookingWeatherController?.refresh(); }
+        else { form.elements.end.value = minuteText(start + duration); form.elements.end.dispatchEvent(new Event('input', {bubbles:true})); void bookingWeatherController?.refresh(); }
       }
       break;
     }
@@ -1684,6 +1687,7 @@ document.addEventListener('submit', (event) => {
 });
 
 document.addEventListener('change', (event) => {
+  if (event.target.id === 'schedule-calendar') { if (isDateKey(event.target.value)) chooseDate(event.target.value); return; }
   const select = event.target.closest?.('select[data-action="sport-skill"]');
   if (!select) return;
   const skills = sportsSkills(state.profile?.sportsSkills);

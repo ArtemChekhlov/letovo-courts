@@ -1,3 +1,4 @@
+import { mountDateTimeControls } from './date-time-controls.mjs';
 import { CLOSE_MINUTE, MINUTE_MS, OPEN_MINUTE, VENUES, bookingDurationLimit, isDateKey, moveDate, timeAt, today } from './domain.mjs';
 
 const venueSports = new Map(VENUES.map((venue) => [venue.id, venue.sport.split(' · ')]));
@@ -120,6 +121,7 @@ export function mountGameSearch(container, { getSnapshot, chooseDate, openBookin
 
   const form = container.querySelector('form');
   const dayField = form.elements.namedItem('day');
+  const dateTimeControls = mountDateTimeControls(form);
   const status = container.querySelector('.game-search__status');
   const results = container.querySelector('.game-search__results');
   const freeList = container.querySelector('.game-search__free');
@@ -139,6 +141,7 @@ export function mountGameSearch(container, { getSnapshot, chooseDate, openBookin
     dayField.min = current;
     dayField.max = moveDate(current, 14);
     if (!criteria && !dayEdited) dayField.value = date < current ? current : date;
+    dateTimeControls?.refresh();
     if (!criteria) return;
     if (date !== criteria.date) {
       results.hidden = true;
@@ -190,7 +193,7 @@ export function mountGameSearch(container, { getSnapshot, chooseDate, openBookin
     results.hidden = false;
     if (focused) {
       const sameResult = [...results.querySelectorAll('[data-search-result]')].find((button) => button.dataset.searchResult === focused);
-      (sameResult ?? form.querySelector('button')).focus({ preventScroll: true });
+      (sameResult ?? form.querySelector('button[type="submit"]')).focus({ preventScroll: true });
     }
   }
 
