@@ -37,11 +37,13 @@ function game(id,venue,day,start,end,host='42',audience='all',minimum=1){sqlite.
 function member(id,booking,user='43',status='accepted'){sqlite.prepare('INSERT INTO join_requests(id,booking_id,user_id,status) VALUES(?,?,?,?)').run(id,booking,user,status);}
 const book=(venue,start,end,extra={})=>action('book',{venueId:venue,startMinute:start,endMinute:end,maxParticipants:5,visibility:'open',...extra});
 const future=(venue,start,end,extra={})=>call('action',{date:moveDate(current,1),action:'book',data:{venueId:venue,startMinute:start,endMinute:end,maxParticipants:5,visibility:'open',...extra}});
-let r=await future('tennis-1',600,691);assert.equal(r.status,400);
-r=await future('stadium',600,720);assert.equal(r.status,200,JSON.stringify(r));reset();
-r=await future('tennis-1',600,690);assert.equal(r.status,200);
-r=await future('tennis-1',705,735);assert.equal(r.status,409);assert.match(r.body.error,/Соседние/);
-r=await future('tennis-1',706,736);assert.equal(r.status,200);reset();
+let r=await future('tennis-1',600,781);assert.equal(r.status,400);
+assert.throws(()=>game('raw-too-long','tennis-2',moveDate(current,1),600,781),/booking_duration_limit/);
+r=await future('tennis-1',600,600);assert.equal(r.status,400,'zero-duration bookings are rejected');
+r=await future('stadium',600,780);assert.equal(r.status,200,JSON.stringify(r));reset();
+r=await future('tennis-1',600,780);assert.equal(r.status,200);
+r=await future('tennis-1',795,825);assert.equal(r.status,409);assert.match(r.body.error,/Соседние/);
+r=await future('tennis-1',796,826);assert.equal(r.status,200);reset();
 friend();friend('45');
 const privateId=game(crypto.randomUUID(),'tennis-1',moveDate(current,1),600,660,'42','friends',2);
 r=await call('booking',{bookingId:privateId},'43');assert.equal(r.status,200);assert.equal(r.body.booking.audience,'friends');

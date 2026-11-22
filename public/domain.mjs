@@ -18,7 +18,7 @@ export const MINUTE_MS = 60_000;
 export const MAX_ACTIVE_BOOKINGS = 3;
 export const BOOKING_EXTENSION_MINUTES = 30;
 export function bookingDurationLimit(venueId) {
-  return venueId === 'stadium' ? 120 : 90;
+  return 180;
 }
 export const MAX_VENUE_WATCHES = 5;
 
@@ -64,7 +64,7 @@ export function bookingPreferences(value) {
   const valid = (number, min, max) => Number.isInteger(number) && number >= min && number <= max;
   const maxParticipants = valid(preferences?.maxParticipants, 1, 100) ? preferences.maxParticipants : 4;
   return {
-    duration: valid(preferences?.duration, 1, 120) ? preferences.duration : 60,
+    duration: valid(preferences?.duration, 1, 180) ? preferences.duration : 60,
     maxParticipants,
     minParticipants: valid(preferences?.minParticipants, 1, maxParticipants) ? preferences.minParticipants : Math.min(2, maxParticipants),
     audience: preferences?.audience === 'friends' ? 'friends' : 'all',

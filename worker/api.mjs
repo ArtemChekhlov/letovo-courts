@@ -13,7 +13,7 @@ const bookingConflicts = {
   booking_capacity_full: "Свободных мест на эту игру уже нет.",
   booking_waitlisted: "Ты уже в листе ожидания этой игры.",
   booking_active_limit: "Можно держать не более трёх активных броней. Отмени одну из своих предстоящих броней или дождись её завершения.",
-  booking_duration_limit: "Для этой площадки максимум 90 минут за бронь, для стадиона — 120 минут.",
+  booking_duration_limit: "Максимальная длительность брони — 3 часа.",
   booking_duration_chain: "Соседние брони на одной площадке с перерывом до 15 минут считаются вместе. Превышен лимит длительности.",
   booking_lifecycle_invalid: "Игру уже нельзя изменить. Завершить можно текущую игру, а продлить — один раз в последние 15 минут.",
   booking_friends_only: "Эта игра открыта только для друзей организатора.",
@@ -1469,7 +1469,7 @@ export function assistantServices(env) {
     if(!Number.isInteger(maxParticipants)||maxParticipants<1||maxParticipants>100||!Number.isInteger(minParticipants)||minParticipants<1||minParticipants>maxParticipants
       ||!['all','friends'].includes(audience)||!['open','closed'].includes(visibility))throw new RequestError(400,'Уточни число участников и доступ к игре.');
     const duration=criteria.duration??(Number.isInteger(criteria.endMinute)&&Number.isInteger(criteria.startMinute)?criteria.endMinute-criteria.startMinute:preferences.duration);
-    if(!Number.isInteger(duration)||duration<1||duration>120)throw new RequestError(400,'Уточни длительность игры.');
+    if(!Number.isInteger(duration)||duration<1||duration>180)throw new RequestError(400,'Уточни длительность игры.');
     const earliest=Math.max(OPEN_MINUTE,criteria.startMinute??OPEN_MINUTE,Math.floor((now-timeAt(day,0))/MINUTE_MS)+1);
     const latest=Math.min(CLOSE_MINUTE,criteria.endMinute??CLOSE_MINUTE);
     if(!Number.isInteger(earliest)||!Number.isInteger(latest))throw new RequestError(400,'Уточни время игры.');

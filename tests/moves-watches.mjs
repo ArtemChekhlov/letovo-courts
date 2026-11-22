@@ -76,14 +76,14 @@ r=await action('reschedule',{bookingId:id,date:next,startMinute:810,endMinute:87
 assert.equal(sqlite.prepare('SELECT revision FROM bookings WHERE id=?').get(id).revision,1);
 game('guest-busy','stadium',next,950,1010,'43');
 r=await action('reschedule',{bookingId:id,date:next,startMinute:960,endMinute:1020,revision:1});assert.equal(r.status,409);assert.match(r.body.error,/игрока/);
-r=await action('reschedule',{bookingId:id,date:next,startMinute:900,endMinute:991,revision:1});assert.equal(r.status,409);assert.match(r.body.error,/90/);
+r=await action('reschedule',{bookingId:id,date:next,startMinute:900,endMinute:1081,revision:1});assert.equal(r.status,409);assert.match(r.body.error,/3 часа/);
 r=await action('reschedule',{bookingId:id,date:next,startMinute:700,endMinute:760,revision:1},'44');assert.equal(r.status,409);
 assert.equal(sqlite.prepare('SELECT count(*) n FROM game_confirmations WHERE booking_id=?').get(id).n,2);
 reset();
 // The same booking is excluded from the chain check when moving, while neighbors still count.
-id=game(crypto.randomUUID(),'tennis-1',next,600,660);game('neighbor','tennis-1',later,600,660);
-r=await action('reschedule',{bookingId:id,date:later,startMinute:675,endMinute:705,revision:0});assert.equal(r.status,409);assert.match(r.body.error,/Соседние/);
-r=await action('reschedule',{bookingId:id,date:later,startMinute:676,endMinute:706,revision:0});assert.equal(r.status,200,JSON.stringify(r));reset();
+id=game(crypto.randomUUID(),'tennis-1',next,600,660);game('neighbor','tennis-1',later,600,780);
+r=await action('reschedule',{bookingId:id,date:later,startMinute:795,endMinute:825,revision:0});assert.equal(r.status,409);assert.match(r.body.error,/Соседние/);
+r=await action('reschedule',{bookingId:id,date:later,startMinute:796,endMinute:826,revision:0});assert.equal(r.status,200,JSON.stringify(r));reset();
 const watchData={venueId:'tennis-1',date:next,startMinute:600,endMinute:780,minDuration:60};
 game('busy-a','tennis-1',next,600,690,'44');game('busy-b','tennis-1',next,690,720,'45');
 const bookingCount=sqlite.prepare('SELECT count(*) n FROM bookings').get().n;

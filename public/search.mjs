@@ -109,7 +109,7 @@ export function mountGameSearch(container, { getSnapshot, chooseDate, openBookin
         <label>День<input type="date" name="day" required></label>
         <label>Не раньше · МСК<input type="time" name="start" min="${minuteText(OPEN_MINUTE)}" max="${minuteText(CLOSE_MINUTE)}" value="${minuteText(OPEN_MINUTE)}" required></label>
         <label>Не позже · МСК<input type="time" name="end" min="${minuteText(OPEN_MINUTE)}" max="${minuteText(CLOSE_MINUTE)}" value="${minuteText(CLOSE_MINUTE)}" required></label>
-        <label>Своя игра, минут<input type="number" name="duration" inputmode="numeric" min="1" max="120" value="60" required></label>
+        <label>Своя игра, минут<input type="number" name="duration" inputmode="numeric" min="1" max="180" value="60" required></label>
         <button type="submit" class="action">Найти</button>
       </form>
       <p class="game-search__status" role="status"></p>

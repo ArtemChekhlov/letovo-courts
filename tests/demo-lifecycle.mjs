@@ -25,9 +25,9 @@ state=demoRequest({action:'finish',data:{bookingId:'live'}});assert.equal(state.
 seed([fixture('extend','100',current,850,910)]);
 state=demoRequest({action:'extend',data:{bookingId:'extend'}});assert.equal(state.mine[0].endMinute,940);
 state=demoRequest({action:'extend',data:{bookingId:'extend'}});assert.equal(state.mine[0].endMinute,940);
-seed([fixture('base','100',tomorrow,600,690)]);
-assert.throws(()=>demoRequest({date:tomorrow,action:'book',data:{venueId:'tennis-1',startMinute:705,endMinute:735,maxParticipants:4,visibility:'open'}}),/Соседние/);
-assert.throws(()=>demoRequest({date:tomorrow,action:'book',data:{venueId:'tennis-2',startMinute:800,endMinute:891,maxParticipants:4,visibility:'open'}}),/90 минут/);
+seed([fixture('base','100',tomorrow,600,780)]);
+assert.throws(()=>demoRequest({date:tomorrow,action:'book',data:{venueId:'tennis-1',startMinute:795,endMinute:825,maxParticipants:4,visibility:'open'}}),/Соседние/);
+assert.throws(()=>demoRequest({date:tomorrow,action:'book',data:{venueId:'tennis-2',startMinute:800,endMinute:981,maxParticipants:4,visibility:'open'}}),/180 минут/);
 const before=JSON.parse(storage.get(key)).bookings;
 assert.equal(SCHOOL_RESERVATIONS_ENABLED,false);
 saveSchoolDraft({venueId:'tennis-1',date:tomorrow,startMinute:600,endMinute:660,reason:'lesson',title:'Тестовый урок'});

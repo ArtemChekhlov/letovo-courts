@@ -41,7 +41,7 @@ function aiValidatePlan(value) {
     gameFormat: aiEnum(value.gameFormat, "gameFormat", aiFormats), skillLevel: aiEnum(value.skillLevel, "skillLevel", aiSkills),
     startMinute: aiInt(value.startMinute, "startMinute", 0, 1439), endMinute: aiInt(value.endMinute, "endMinute", 1, 1440),
     sourceStartMinute: aiInt(value.sourceStartMinute, "sourceStartMinute", 0, 1439),
-    duration: aiInt(value.duration, "duration", 1, 120), maxParticipants: aiInt(value.maxParticipants, "maxParticipants", 1, 100),
+    duration: aiInt(value.duration, "duration", 1, 180), maxParticipants: aiInt(value.maxParticipants, "maxParticipants", 1, 100),
     minParticipants: aiInt(value.minParticipants, "minParticipants", 1, 100), audience: aiEnum(value.audience, "audience", aiAudiences),
     visibility: aiEnum(value.visibility, "visibility", aiVisibilities), username: null, bookingId: aiString(value.bookingId, "bookingId", 100), reply,
   };
@@ -52,7 +52,7 @@ function aiValidatePlan(value) {
   }
   if (plan.startMinute != null && plan.endMinute != null) {
     if (plan.endMinute <= plan.startMinute) aiFail("Конец игры должен быть позже начала.");
-    if (["book", "reschedule", "repeat"].includes(intent) && plan.endMinute - plan.startMinute > 120) aiFail("Игра не может длиться больше 120 минут.");
+    if (["book", "reschedule", "repeat"].includes(intent) && plan.endMinute - plan.startMinute > 180) aiFail("Игра не может длиться больше 180 минут.");
     if (plan.duration == null && ["book", "reschedule", "repeat"].includes(intent)) plan.duration = plan.endMinute - plan.startMinute;
   } else if (plan.startMinute != null && plan.duration != null) plan.endMinute = plan.startMinute + plan.duration;
   if (plan.maxParticipants != null && plan.minParticipants != null && plan.minParticipants > plan.maxParticipants) aiFail("Минимум игроков больше максимума.");

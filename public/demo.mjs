@@ -513,7 +513,7 @@ function mutate(db, date, action, data, now) {
       if (booking.extendedAt) return;
       const end = timeAt(booking.date, booking.endMinute);
       if (timeAt(booking.date, booking.startMinute) > now || end <= now || end - now > 15 * MINUTE_MS
-        || booking.endMinute + BOOKING_EXTENSION_MINUTES > CLOSE_MINUTE) throw new Error('Продление доступно в последние 15 минут текущей игры и не позже 21:00.');
+        || booking.endMinute + BOOKING_EXTENSION_MINUTES > CLOSE_MINUTE || booking.endMinute + BOOKING_EXTENSION_MINUTES - booking.startMinute > bookingDurationLimit(booking.venueId)) throw new Error('Продление доступно в последние 15 минут текущей игры и не позже 21:00.');
       const extended = { ...booking, endMinute: booking.endMinute + BOOKING_EXTENSION_MINUTES };
       if (db.bookings.some((item) => item.id !== booking.id && item.venueId === booking.venueId && overlaps(item, extended))) throw new Error('Площадка занята после этой игры.');
       const members = [booking.hostId, ...acceptedRequests(booking).map((request) => request.userId)];

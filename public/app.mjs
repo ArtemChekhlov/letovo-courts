@@ -1,5 +1,5 @@
 import { mountTelegramFullscreen } from './telegram-fullscreen.mjs';
-import { mountDateTimeControls } from './date-time-controls.mjs';
+import { mountDateTimeControls, durationPickerMarkup } from './date-time-controls.mjs';
 import { mountScheduleDrawer } from './schedule-drawer.mjs';
 import { mountBookingWeather } from './weather-ui.mjs';
 import { drawSatelliteCampus } from './campus-satellite.mjs';
@@ -81,7 +81,8 @@ function syncTelegramSubmit() {
     if (!show) { button?.hide?.(); return; }
     button.setText?.(dialogState.rescheduleId ? 'Перенести игру' : 'Забронировать');
     button.show();
-    if (pending) { button.disable?.(); button.showProgress?.(); }
+    const form = $('booking-time-form') ?? $('reschedule-time-form');
+    if (pending || form?.dataset.timeInvalid === 'true') { button.disable?.(); if (pending) button.showProgress?.(); else button.hideProgress?.(); }
     else { button.hideProgress?.(); button.enable?.(); }
   } catch { appDialog.classList.remove('has-telegram-submit'); }
 }
@@ -177,7 +178,7 @@ function liveHostActions(booking) {
   if (booking.relation !== 'mine' || startsAt(booking) > now || endsAt(booking) <= now) return '';
   const finish = now - startsAt(booking) >= MINUTE_MS
     ? `<button class="secondary" type="button" data-action="ask-finish" data-id="${esc(booking.id)}">Закончили раньше</button>` : '';
-  const extend = !booking.extendedAt && endsAt(booking) - now <= 15 * MINUTE_MS && booking.endMinute + BOOKING_EXTENSION_MINUTES <= CLOSE_MINUTE
+  const extend = !booking.extendedAt && endsAt(booking) - now <= 15 * MINUTE_MS && booking.endMinute + BOOKING_EXTENSION_MINUTES <= CLOSE_MINUTE && booking.endMinute + BOOKING_EXTENSION_MINUTES - booking.startMinute <= bookingDurationLimit(booking.venueId)
     ? `<button class="secondary" type="button" data-action="ask-extend" data-id="${esc(booking.id)}">Продлить на ${BOOKING_EXTENSION_MINUTES} мин</button>` : '';
   return finish + extend;
 }
@@ -1018,13 +1019,13 @@ function showBookingEditor(draft, free) {
     ${repeat ? '<p class="dialog-p">Участники исходной игры получат приглашение от бота, если у них включена рассылка «Всё». Места автоматически не занимаются.</p>' : ''}
     <form id="booking-time-form" class="booking-time-form" novalidate>
       ${repeat ? `<label class="booking-date-field">Новая дата<input name="date" type="date" min="${current}" max="${moveDate(current, 14)}" value="${date}" required></label>` : ''}
-      <div class="time-fields">
+      <div class="time-fields duration-time-fields">
         <label>Начало<input name="start" type="time" required step="60" value="${minuteText(startMinute)}" aria-describedby="free-time"></label>
-        <label>Конец<input name="end" type="time" required step="60" value="${minuteText(endMinute)}" aria-describedby="free-time"></label>
+        <input name="end" type="hidden" value="${minuteText(endMinute)}">
       </div>
+      ${durationPickerMarkup(startMinute,endMinute)}
       <p id="free-time" class="dialog-p">${free ? `Площадка свободна с ${minuteText(free.startMinute)} до ${minuteText(free.endMinute)} по Москве.` : 'Время по Москве. Проверим, свободна ли площадка, при подтверждении.'}</p>
       <aside class="booking-weather" data-booking-weather role="status" aria-live="polite"></aside>
-      <div class="duration-presets" role="group" aria-label="Длительность игры">${[30,60,90,...(venueId === 'stadium' ? [120] : [])].map((minutes) => `<button type="button" class="secondary" data-action="set-duration" data-minutes="${minutes}">${minutes} мин</button>`).join('')}</div>
       <label class="capacity-field"><span>Максимум участников</span><input name="maxParticipants" type="number" inputmode="numeric" min="1" max="100" step="1" value="${maxParticipants}" required aria-describedby="capacity-hint"></label>
       <p id="capacity-hint" class="dialog-p">С учётом организатора.</p>
       <details class="booking-more" id="booking-more"><summary id="booking-options-summary">${visibility === 'closed' ? 'Закрытая бронь · состав скрыт' : `${audience === 'friends' ? 'Для друзей' : 'Для всех'} · минимум ${minParticipants}`} · Настройки</summary>
@@ -1074,7 +1075,8 @@ function showRescheduleForm(id) {
     <p class="dialog-p">Состав и заявки сохранятся. Участники получат новое время и смогут подтвердить участие заново. Проверим расписание площадки и каждого участника.</p>
     <form id="reschedule-time-form" class="booking-time-form" data-duration-limit="${bookingDurationLimit(game.venueId)}" novalidate>
       <label class="booking-date-field">Новая дата<input name="date" type="date" required min="${today()}" max="${moveDate(today(),14)}" value="${game.date}"></label>
-      <div class="time-fields"><label>Начало<input name="start" type="time" step="60" value="${minuteText(game.startMinute)}" required></label><label>Конец<input name="end" type="time" step="60" value="${minuteText(game.endMinute)}" required></label></div>
+      <div class="time-fields duration-time-fields"><label>Начало<input name="start" type="time" step="60" value="${minuteText(game.startMinute)}" required></label><input name="end" type="hidden" value="${minuteText(game.endMinute)}"></div>
+      ${durationPickerMarkup(game.startMinute,game.endMinute)}
       <p class="dialog-p">Время по Москве. До ${bookingDurationLimit(game.venueId)} минут.</p>
       <aside class="booking-weather" data-booking-weather role="status" aria-live="polite"></aside>
       <p id="dialog-error" class="dialog-error" role="alert" hidden></p><button type="submit" class="action booking-submit">Перенести игру</button>
@@ -1102,7 +1104,7 @@ function showWatchForm() {
       <label class="watch-field">Площадка<select name="venueId">${VENUES.map((place) => `<option value="${place.id}"${place.id === venue.id ? ' selected' : ''}>${esc(place.name)}</option>`).join('')}</select></label>
       <label class="booking-date-field">Дата<input name="date" type="date" required min="${today()}" max="${moveDate(today(),14)}" value="${targetDate}"></label>
       <div class="time-fields"><label>Не раньше<input name="start" type="time" step="60" value="17:00" required></label><label>Не позже<input name="end" type="time" step="60" value="20:00" required></label></div>
-      <label class="capacity-field">Минимум минут<input name="minDuration" type="number" inputmode="numeric" min="1" max="120" value="60" required></label>
+      <label class="capacity-field">Минимум минут<input name="minDuration" type="number" inputmode="numeric" min="1" max="180" value="60" required></label>
       <p class="dialog-p">По Москве. До ${MAX_VENUE_WATCHES} активных подписок. Если время свободно уже сейчас, предложение тоже появится.</p>
       <p id="dialog-error" class="dialog-error" role="alert" hidden></p><button type="submit" class="action booking-submit">Сообщить, когда найдётся время</button>
     </form>`, { watchForm: true });
@@ -1700,6 +1702,7 @@ document.addEventListener('change', (event) => {
 });
 
 document.addEventListener('input', (event) => {
+  if (['booking-time-form','reschedule-time-form'].includes(event.target.form?.id)) syncTelegramSubmit();
   if (event.target.form?.id !== 'booking-time-form') return;
   refreshBookingSummary();
   if (event.target.name !== 'maxParticipants') return;

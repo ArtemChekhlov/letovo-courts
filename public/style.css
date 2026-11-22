@@ -536,3 +536,19 @@ dialog::backdrop{background:#0c180fc2}
   .schedule-drag-area .close-schedule{cursor:pointer}
 }
 @media(max-width:760px) and (max-height:470px){.schedule-drag-area{position:sticky;top:-8px;z-index:2;background:var(--paper)}.schedule-drag-area .schedule-head{position:static}}
+
+.duration-time-fields{grid-template-columns:minmax(0,1fr)}
+.duration-picker{display:grid;gap:12px;padding:15px;border:1px solid #b4c5a9;border-radius:15px;background:#e8efdf;color:#304b38}
+.duration-picker-heading{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.duration-picker-heading strong{font-size:15px}.duration-picker-heading output{font:800 24px/1.2 var(--head);font-variant-numeric:tabular-nums}
+.duration-picker input[type=range]{appearance:none;-webkit-appearance:none;width:100%;min-height:32px;height:32px;padding:0;margin:0;border:0;background:transparent;cursor:ew-resize;accent-color:#426a34}
+.duration-picker input[type=range]::-webkit-slider-runnable-track{height:8px;border-radius:99px;background:linear-gradient(to right,#4c743d var(--duration-fill,33.333%),#c2d2b5 var(--duration-fill,33.333%))}
+.duration-picker input[type=range]::-webkit-slider-thumb{appearance:none;-webkit-appearance:none;width:26px;height:26px;border:3px solid #fff;border-radius:50%;background:#385e2c;box-shadow:0 1px 5px #243c2c44;margin-top:-9px}
+.duration-picker input[type=range]::-moz-range-track{height:8px;border-radius:99px;background:#c2d2b5}
+.duration-picker input[type=range]::-moz-range-progress{height:8px;background:#4c743d;border-radius:99px}
+.duration-picker input[type=range]::-moz-range-thumb{width:22px;height:22px;border:3px solid white;border-radius:50%;background:#385e2c}
+.duration-scale{display:flex;justify-content:space-between;margin-top:-9px;color:#657b5b;font-size:13px;font-weight:700}
+.booking-time-form .duration-exact{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:14px}
+.booking-time-form .duration-exact input{width:94px;min-height:44px;font-size:18px;text-align:center;font-weight:750}
+.booking-time-form .dt-durations{flex-wrap:wrap;overflow:visible}
+.booking-time-form .booking-submit:disabled{opacity:.45}
