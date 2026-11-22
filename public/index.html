@@ -26,7 +26,7 @@
         <button id="streak" class="streak plain" type="button" data-action="streak" aria-label="Недельная серия">
           <span class="icon" aria-hidden="true">local_fire_department</span><span><b id="streak-count">—</b><small id="streak-unit">недель</small></span>
         </button>
-        <button id="profile" class="profile plain" type="button" data-tab="settings" aria-label="Профиль">
+        <button id="profile" class="profile plain" type="button" data-tab="profile" aria-label="Профиль">
           <span class="profile-avatar" id="profile-avatar" aria-hidden="true">•</span><span class="profile-text"><b id="profile-name">Профиль</b><small id="profile-team">Летово</small></span>
         </button>
       </div>
@@ -94,6 +94,9 @@
         <button class="plain notifications-refresh" type="button" data-action="retry" aria-label="Обновить уведомления">Обновить</button>
       </div>
       <div id="notifications-content" class="stack"></div>
+    </section>
+    <section id="view-profile" class="stack-view" aria-labelledby="profile-title" hidden>
+      <div class="page-heading"><div><h1 id="profile-title">Мой профиль</h1></div></div><div id="profile-content" class="stack"></div>
     </section>
     <section id="view-settings" class="stack-view" aria-labelledby="settings-title" hidden>
       <div class="page-heading"><div><h1 id="settings-title">Настройки</h1></div></div><div id="settings-content" class="stack"></div>

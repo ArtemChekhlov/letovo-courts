@@ -13,7 +13,7 @@ import { syncTelegramMapGestures } from './telegram-gestures.mjs';
 const telegram = window.Telegram?.WebApp;
 const isDemo = !telegram?.initData && (!telegram?.platform || telegram.platform === 'unknown');
 const venueIcons = Object.fromEntries(VENUES.map((place) => [place.id, place.icon]));
-const tabNames = ['map', 'mine', 'friends', 'notifications', 'settings'];
+const tabNames = ['map', 'mine', 'friends', 'notifications', 'profile', 'settings'];
 const $ = (id) => document.getElementById(id);
 const appDialog = $('dialog');
 const schedule = $('schedule-card');
@@ -514,41 +514,47 @@ function renderNotifications() {
   }
 }
 
-function renderSettings() {
+function renderProfilePage() {
   const profile = state.profile;
   if (!profile) return;
   const hasTeam = Boolean(teamFor(profile.team));
-  const mapStyle = $('map-pan').closest('.map-card').dataset.mapStyle ?? 'satellite';
   const choices = TEAMS.map((team) => `<button type="button" data-action="team" data-id="${team.id}" aria-pressed="${profile.team === team.id}"><i style="--color:${team.color}"></i>${team.name}</button>`);
+  $('profile-content').innerHTML = `<section class="panel">
+    <h2>Личные данные</h2>
+    <div class="row">
+      ${personMarkup(profile, profile.username || isDemo ? '' : `Telegram ID · ${profile.id}`)}
+      <button class="secondary profile-edit" type="button" data-action="edit-profile">${profile.profileComplete ? 'Изменить имя' : 'Указать имя'}</button>
+    </div>
+  </section><section class="panel">
+    <h2>Команды Летово</h2>
+    <p class="hint">Укажи свою команду. Её название и цвет рамки будут видны в профиле и открытых играх.</p>
+    <div class="team-options">${choices.join('')}<button type="button" data-action="team" data-id="" aria-pressed="${!hasTeam}">Без команды</button></div>
+  </section>${sportsSkillsPanel()}${sportsProgressPanel()}${achievementsPanel()}`;
+  if (state.sportsProgress) drawProgressWheel($('sports-wheel-summary'), state.sportsProgress);
+}
+
+function renderSettings() {
+  const profile = state.profile;
+  if (!profile) return;
+  const mapStyle = $('map-pan').closest('.map-card').dataset.mapStyle ?? 'satellite';
   const notificationMode = profile.notificationMode ?? (profile.reminders ? 'all' : 'none');
   const notificationModes = [
     ['all', 'Всё', 'Заявки, ответы, напоминания, изменения игр и приглашения на повторные игры.'],
     ['important', 'Только важное', 'Заявки, ответы, напоминания и изменения твоих игр. Без приглашений.'],
     ['none', 'Ничего', 'Бот не присылает рассылку. Уведомления в приложении остаются.'],
   ];
-  $('settings-content').innerHTML = `<section class="panel">
-    <h2>Профиль</h2>
-    <div class="row">
-      ${personMarkup(profile, profile.username || isDemo ? '' : `Telegram ID · ${profile.id}`)}
-      <button class="secondary profile-edit" type="button" data-action="edit-profile">${profile.profileComplete ? 'Изменить имя' : 'Указать имя'}</button>
-    </div>
-  </section><section class="panel map-settings" aria-labelledby="map-style-title">
+  $('settings-content').innerHTML = `<section class="panel map-settings" aria-labelledby="map-style-title">
     <h2 id="map-style-title">Вид карты</h2>
     <div class="map-view-switch" role="group" aria-labelledby="map-style-title">
       <button type="button" data-action="map-style" data-id="satellite" aria-pressed="${mapStyle === 'satellite'}">Спутник</button>
       <button type="button" data-action="map-style" data-id="schematic" aria-pressed="${mapStyle === 'schematic'}">Схема</button>
     </div>
-  </section>${sportsSkillsPanel()}${sportsProgressPanel()}${achievementsPanel()}<section class="panel">
-    <h2>Команды Летово</h2>
-    <p class="hint">Укажи свою команду. Её название и цвет рамки будут видны в профиле и открытых играх.</p>
-    <div class="team-options">${choices.join('')}<button type="button" data-action="team" data-id="" aria-pressed="${!hasTeam}">Без команды</button></div>
   </section><section class="panel">
     <h2 id="notification-mode-title">Рассылка в Telegram</h2>
     <div class="notification-modes" role="group" aria-labelledby="notification-mode-title">${notificationModes.map(([id, title, hint]) => `<button class="notification-mode" type="button" data-action="notification-mode" data-id="${id}" aria-pressed="${notificationMode === id}"><span class="notification-radio" aria-hidden="true"></span><span><strong>${title}</strong><small>${hint}</small></span></button>`).join('')}</div>
     ${isDemo ? '<p class="hint">Демо. Сообщения не отправляются.</p>' : '<p class="hint">Бот отвечает на твои сообщения при любом режиме. Настройка относится к рассылке.</p>'}
   </section>
   ${isDemo ? '<a class="action telegram-launch" href="https://t.me/LetovoFitBot?startapp">Открыть в Telegram</a>' : ''}`;
-  if (state.sportsProgress) drawProgressWheel($('sports-wheel-summary'), state.sportsProgress);
 }
 
 function sportsSkillsPanel() {
@@ -716,6 +722,7 @@ function renderAll(options) {
   if (tab === 'mine') renderMine();
   if (tab === 'friends') renderFriends();
   if (tab === 'notifications') renderNotifications();
+  if (tab === 'profile') renderProfilePage();
   if (tab === 'settings') renderSettings();
   scheduleGameRefresh();
 }
@@ -763,7 +770,7 @@ function setTab(next) {
   if (!isDemo) syncTelegramMapGestures(telegram, tab === 'map');
   closeSchedule(false);
   for (const name of tabNames) $(`view-${name}`).hidden = name !== tab;
-  for (const button of document.querySelectorAll('.dock [data-tab], #notifications-button')) {
+  for (const button of document.querySelectorAll('.dock [data-tab], #notifications-button, #profile')) {
     if (button.dataset.tab === tab) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   }
@@ -773,6 +780,7 @@ function setTab(next) {
     renderNotifications();
     if (!pending) void loadDay();
   }
+  if (tab === 'profile') renderProfilePage();
   if (tab === 'settings') renderSettings();
   scheduleGameRefresh();
   window.scrollTo({ top: 0, behavior: 'instant' });
@@ -1372,7 +1380,7 @@ async function act(action, data, success, requestedDate = date) {
   syncTelegramSubmit();
   const version = ++loadNumber;
   const previousAwards = new Set((state.achievements ?? []).filter((item) => item.earnedAt).map((item) => item.id));
-  const disabled = [...document.querySelectorAll('button:not(:disabled), select[data-action="sport-skill"]:not(:disabled)')].filter((button) => button.closest('dialog, #mine-content, #friends-content, #notifications-content, #settings-content, #game-search'));
+  const disabled = [...document.querySelectorAll('button:not(:disabled), select[data-action="sport-skill"]:not(:disabled)')].filter((button) => button.closest('dialog, #mine-content, #friends-content, #notifications-content, #profile-content, #settings-content, #game-search'));
   disabled.forEach((button) => { button.disabled = true; });
   try {
     const result = await request({ action, data, date: requestedDate });
@@ -1401,6 +1409,7 @@ async function act(action, data, success, requestedDate = date) {
       if (action === 'watchVenue' || action === 'removeWatch' || action === 'reschedule') setTab('mine');
     }
   } catch (error) {
+    if (action === 'settings' && tab === 'profile') renderProfilePage();
     if (action === 'settings' && tab === 'settings') renderSettings();
     if (error.status === 409) {
       await loadDay();
