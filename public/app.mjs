@@ -518,6 +518,7 @@ function renderSettings() {
   const profile = state.profile;
   if (!profile) return;
   const hasTeam = Boolean(teamFor(profile.team));
+  const mapStyle = $('map-pan').closest('.map-card').dataset.mapStyle ?? 'satellite';
   const choices = TEAMS.map((team) => `<button type="button" data-action="team" data-id="${team.id}" aria-pressed="${profile.team === team.id}"><i style="--color:${team.color}"></i>${team.name}</button>`);
   const notificationMode = profile.notificationMode ?? (profile.reminders ? 'all' : 'none');
   const notificationModes = [
@@ -530,6 +531,12 @@ function renderSettings() {
     <div class="row">
       ${personMarkup(profile, profile.username || isDemo ? '' : `Telegram ID · ${profile.id}`)}
       <button class="secondary profile-edit" type="button" data-action="edit-profile">${profile.profileComplete ? 'Изменить имя' : 'Указать имя'}</button>
+    </div>
+  </section><section class="panel map-settings" aria-labelledby="map-style-title">
+    <h2 id="map-style-title">Вид карты</h2>
+    <div class="map-view-switch" role="group" aria-labelledby="map-style-title">
+      <button type="button" data-action="map-style" data-id="satellite" aria-pressed="${mapStyle === 'satellite'}">Спутник</button>
+      <button type="button" data-action="map-style" data-id="schematic" aria-pressed="${mapStyle === 'schematic'}">Схема</button>
     </div>
   </section>${sportsSkillsPanel()}${sportsProgressPanel()}${achievementsPanel()}<section class="panel">
     <h2>Команды Летово</h2>
@@ -1704,7 +1711,7 @@ $('pins').innerHTML = VENUES.map((place) => {
 }).join('');
 $('venue-count').textContent = `${VENUES.length} ${plural(VENUES.length, ['площадка', 'площадки', 'площадок'])}`;
 $('mode').hidden = !isDemo;
-void drawSatelliteCampus($('campus')).catch(() => message('Не удалось загрузить спутниковую карту. Попробуй вид «Схема».'));
+void drawSatelliteCampus($('campus')).catch(() => message('Не удалось загрузить спутниковую карту. Выбери «Схема» в настройках.'));
 let savedMapStyle = 'satellite';
 try { savedMapStyle = localStorage.getItem('letovo-fit-map-style') ?? 'satellite'; } catch {}
 setMapStyle(savedMapStyle, false);

@@ -477,8 +477,8 @@ dialog::backdrop{background:#0c180fc2}
 
 .pair-streak-help{color:#53684f;font-size:14px;line-height:1.55}
 
-.map-view-switch{display:flex;align-self:flex-end;gap:4px;padding:4px;border:1px solid #52634b;border-radius:13px;background:#203326}
-.map-view-switch button{min-height:40px;padding:8px 16px;border:0;border-radius:9px;background:transparent;color:#d9e5d0;font:700 14px/1.2 var(--font);cursor:pointer}
+.map-view-switch{display:flex;width:fit-content;gap:4px;padding:4px;border:1px solid #52634b;border-radius:13px;background:#203326}
+.map-view-switch button{min-height:40px;padding:8px 16px;border:0;border-radius:9px;background:transparent;color:#d9e5d0;font:700 16px/1.2 var(--font);cursor:pointer}
 .map-view-switch button[aria-pressed="true"]{background:var(--lime);color:#182b1c}
 .map-view-switch button:focus-visible{outline:2px solid white;outline-offset:2px}
 #campus-schematic{position:absolute;inset:0;display:block;width:100%;height:100%;pointer-events:none}
