@@ -33,7 +33,7 @@ export function weatherPreviewMarkup(result) {
     ${warnings ? `<ul>${warnings}</ul>` : `<p>${weatherEscape(result.summary || 'Почасовой прогноз для площадок Летово.')}</p>`}
     ${result.status === 'partial' ? '<p>Прогноз пока неполный: проверь погоду ближе к игре.</p>' : ''}
     ${result.farFuture ? '<p>До игры больше недели — такой прогноз ещё может заметно измениться.</p>' : ''}
-    <small>Прогноз может измениться · <a href="https://open-meteo.com/" target="_blank" rel="noopener noreferrer">Open-Meteo</a></small>`;
+    <small>Прогноз может измениться · <a href="${result.source === 'MET Norway' ? 'https://api.met.no/' : 'https://open-meteo.com/'}" target="_blank" rel="noopener noreferrer">${result.source === 'MET Norway' ? 'MET Norway' : 'Open-Meteo'}</a></small>`;
 }
 
 export function mountBookingWeather(form, {date} = {}) {
@@ -52,7 +52,7 @@ export function mountBookingWeather(form, {date} = {}) {
     box.dataset.status='loading';box.innerHTML='<strong>Проверяем погоду на время игры…</strong>';
     const forecast = await fetchSchoolWeather();
     if (!form.isConnected || current !== sequence) return;
-    const result = summarizeWeather(forecast, selection);
+    const result = {...summarizeWeather(forecast, selection),source:forecast.source,sourceUrl:forecast.sourceUrl};
     box.dataset.status = (result.warnings ?? []).some(item=>item.id!=='missing-data') ? 'warning' : result.status;
     box.innerHTML = weatherPreviewMarkup(result);
   }

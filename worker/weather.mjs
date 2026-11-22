@@ -3,7 +3,7 @@
 export const SCHOOL_WEATHER_LOCATION = Object.freeze({latitude:55.5576,longitude:37.4226});
 const weatherProviderURL = 'https://api.open-meteo.com/v1/forecast';
 const weatherTTL = 15 * 60_000;
-const weatherCacheKey = 'https://letovo-courts.zakirovs.chatgpt.site/api/weather-cache-v1';
+const weatherCacheKey = 'https://letovo-courts.zakirovs.chatgpt.site/api/weather-cache-v2';
 let weatherMemory = null, weatherPending = null, weatherFailureAt = 0;
 const weatherUnavailable = () => ({status:'unavailable',source:'Open-Meteo',sourceUrl:'https://open-meteo.com/'});
 const weatherFinite = value => typeof value === 'number' && Number.isFinite(value) ? value : null;
@@ -24,9 +24,38 @@ export function normalizeSchoolForecast(payload, now = Date.now()) {
   return {status:'ok',fetchedAt:now,source:'Open-Meteo',sourceUrl:'https://open-meteo.com/',hours};
 }
 
+export function normalizeMetForecast(payload, now = Date.now()) {
+  const series=payload?.properties?.timeseries;
+  if (!Array.isArray(series)) throw new Error('Invalid backup forecast');
+  const rows=new Map();
+  for (const point of series) {
+    const time=Date.parse(point.time), instant=point.data?.instant?.details;
+    if (!Number.isFinite(time) || !instant) continue;
+    const symbol=point.data?.next_1_hours?.summary?.symbol_code ?? '';
+    const code=/thunder/.test(symbol)?95:/sleet/.test(symbol)?67:/snow/.test(symbol)?71:/rain/.test(symbol)?61:/fog/.test(symbol)?45:/cloudy/.test(symbol)?3:/fair|clear/.test(symbol)?0:null;
+    rows.set(time,{time,temperature:weatherFinite(instant.air_temperature),wind:weatherFinite(instant.wind_speed),gust:weatherFinite(instant.wind_speed_of_gust),code,probability:null,precipitation:null,snowfall:null});
+  }
+  // MET periods start at the timestamp; our shared format ends at it.
+  for (const point of series) {
+    const end=Date.parse(point.time)+3_600_000, details=point.data?.next_1_hours?.details;
+    const row=rows.get(end);
+    if (row && details) {row.precipitation=weatherFinite(details.precipitation_amount);row.probability=weatherFinite(details.probability_of_precipitation);}
+  }
+  const hours=[...rows.values()].sort((a,b)=>a.time-b.time);
+  if (!hours.some(row=>row.time>now)) throw new Error('Expired backup forecast');
+  return {status:'ok',fetchedAt:now,cacheTTL:3*60*60_000,source:'MET Norway',sourceUrl:'https://api.met.no/',hours};
+}
+
+async function loadBackupForecast() {
+  const response=await fetch('https://api.met.no/weatherapi/locationforecast/2.0/compact?lat=55.5576&lon=37.4226',{
+    signal:AbortSignal.timeout(6000),headers:{'User-Agent':'Letovo.Fit/1.0 https://letovo-courts.zakirovs.chatgpt.site'}});
+  if (!response.ok) throw new Error(`Backup weather HTTP ${response.status}`);
+  return normalizeMetForecast(await response.json());
+}
+
 export async function loadSchoolForecast() {
   const now = Date.now();
-  if (weatherMemory && now >= weatherMemory.fetchedAt && now - weatherMemory.fetchedAt < weatherTTL) return weatherMemory;
+  if (weatherMemory && now >= weatherMemory.fetchedAt && now - weatherMemory.fetchedAt < (weatherMemory.cacheTTL || weatherTTL)) return weatherMemory;
   if (weatherFailureAt && now - weatherFailureAt < 60_000) return weatherUnavailable();
   if (!weatherPending) weatherPending = (async () => {
     const cache = globalThis.caches?.default;
@@ -34,7 +63,7 @@ export async function loadSchoolForecast() {
       const saved = await cache?.match(weatherCacheKey);
       if (saved?.ok) {
         const data = await saved.json();
-        if (data?.status === 'ok' && Array.isArray(data.hours) && now >= data.fetchedAt && now-data.fetchedAt < weatherTTL) {
+        if (data?.status === 'ok' && Array.isArray(data.hours) && now >= data.fetchedAt && now-data.fetchedAt < (data.cacheTTL || weatherTTL)) {
           weatherMemory = data;return data;
         }
       }
@@ -52,6 +81,11 @@ export async function loadSchoolForecast() {
       return data;
     } catch (error) {
       console.warn('Weather forecast unavailable:',error?.name,error?.message);
+      try {
+        const data=await loadBackupForecast();weatherMemory=data;weatherFailureAt=0;
+        try {await cache?.put(weatherCacheKey,Response.json(data,{headers:{'Cache-Control':'public, max-age=10800'}}));} catch {}
+        return data;
+      } catch (backupError) {console.warn('Backup weather unavailable:',backupError?.message);}
       weatherFailureAt=Date.now();return weatherUnavailable();
     }
   })().finally(()=>{weatherPending=null});

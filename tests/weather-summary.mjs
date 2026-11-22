@@ -126,3 +126,12 @@ assert.equal(hazard({code:7}).status,'partial','Unknown WMO code must not look l
 result=summarizeWeather({status:'ok',hours:[hour(600,{temperature:31,code:95,probability:100,precipitation:20,gust:30}),hour(660,{temperature:20,code:1,probability:0,precipitation:0,gust:5})]},booking(600,660),NOON);
 assert.ok(result.warnings.some(w=>w.id==='heat'));assert.ok(result.warnings.some(w=>w.id==='thunder'));
 assert.equal(result.precipitationProbability,0);assert.equal(result.windGustMax,5);assert.ok(!result.warnings.some(w=>w.id==='rain'));
+
+const {normalizeMetForecast}=await import('../worker/weather.mjs');
+const metStart=Date.parse('2026-11-22T09:00:00Z');
+const met=normalizeMetForecast({properties:{timeseries:[0,1].map((offset)=>({time:new Date(metStart+offset*3600000).toISOString(),data:{instant:{details:{air_temperature:4,wind_speed:3}},next_1_hours:{summary:{symbol_code:'rain'},details:{precipitation_amount:2}}}}))}},metStart);
+assert.equal(met.source,'MET Norway');
+assert.equal(met.hours[1].precipitation,2);
+assert.equal(met.hours[0].probability,null);
+assert.equal(met.hours[0].code,61);
+console.log('Backup MET forecast preserves interval precipitation and unknown probability');
