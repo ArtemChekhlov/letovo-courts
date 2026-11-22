@@ -1709,7 +1709,6 @@ $('pins').innerHTML = VENUES.map((place) => {
   return `<button type="button" class="pin" data-venue="${place.id}" style="left:${point.x * 100}%;top:${point.y * 100}%;--court-color:${place.color}" aria-label="${esc(place.name)}">
     <span class="pin-icon">${icon(place.icon)}</span><span class="pin-name">${esc(place.shortName)}</span></button>`;
 }).join('');
-$('venue-count').textContent = `${VENUES.length} ${plural(VENUES.length, ['площадка', 'площадки', 'площадок'])}`;
 $('mode').hidden = !isDemo;
 void drawSatelliteCampus($('campus')).catch(() => message('Не удалось загрузить спутниковую карту. Выбери «Схема» в настройках.'));
 let savedMapStyle = 'satellite';
