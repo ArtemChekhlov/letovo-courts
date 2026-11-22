@@ -90,19 +90,24 @@ export async function checkTelegramConnection(env, origin) {
     if (!hook.ok) return { status: 'webhook_check_failed', code: hook.error_code };
     const url = new URL('/api/telegram', origin).href;
     const allowed = hook.result?.allowed_updates ?? [];
-    if (me.result?.supports_guest_queries !== true || !allowed.includes('guest_message')) {
-      const settings = await callTelegramBotApi(env, 'setMySettings', { supports_guest_queries: true, callback_query_mode: 'auto' });
+    if (me.result?.supports_guest_queries !== true || me.result?.supports_inline_queries === true || !allowed.includes('guest_message')) {
+      const settings = await callTelegramBotApi(env, 'setMySettings', {
+        supports_guest_queries: true, supports_inline_queries: false, callback_query_mode: 'auto',
+      });
       if (!settings.ok) return { status: 'guest_setup_failed', code: settings.error_code };
     }
     if (hook.result?.url !== url || !allowed.includes('message') || !allowed.includes('callback_query')
-      || !allowed.includes('inline_query') || !allowed.includes('guest_message') || hook.result?.last_error_message) {
+      || !allowed.includes('inline_query') || !allowed.includes('guest_message')) {
       const result = await callTelegramBotApi(env, 'setWebhook', {
         url, secret_token: env.TELEGRAM_WEBHOOK_SECRET,
         allowed_updates: ['message', 'callback_query', 'inline_query', 'guest_message'], drop_pending_updates: false,
       });
-      return { status: result.ok ? 'webhook_restored' : 'webhook_restore_failed', username, guestMode: 'enabled', code: result.ok ? undefined : result.error_code };
+      return { status: result.ok ? 'webhook_restored' : 'webhook_restore_failed', username, guestMode: 'enabled', inlineMode: 'disabled', code: result.ok ? undefined : result.error_code };
     }
-    return { status: 'connected', username, guestMode: 'enabled', pending: hook.result?.pending_update_count ?? 0 };
+    const pending = hook.result?.pending_update_count ?? 0;
+    return { status: pending && hook.result?.last_error_message ? 'delivery_warning' : 'connected', username,
+      guestMode: 'enabled', inlineMode: 'disabled', pending,
+      deliveryError: pending ? hook.result?.last_error_message?.slice(0, 180) : undefined };
   } catch (error) {
     return { status: 'telegram_unreachable', error: error?.name ?? 'Error' };
   }

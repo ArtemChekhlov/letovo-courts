@@ -134,7 +134,7 @@ try {
     return Response.json({ ok: true, result });
   };
   assert.equal((await checkTelegramConnection(env, 'https://fixture.invalid')).status, 'webhook_restored');
-  assert.deepEqual(settings.find(call => call.method === 'setMySettings').body, { supports_guest_queries: true, callback_query_mode: 'auto' });
+  assert.deepEqual(settings.find(call => call.method === 'setMySettings').body, { supports_guest_queries: true, supports_inline_queries: false, callback_query_mode: 'auto' });
   assert.ok(settings.find(call => call.method === 'setWebhook').body.allowed_updates.includes('guest_message'));
 } finally {
   Date.now = originalNow;

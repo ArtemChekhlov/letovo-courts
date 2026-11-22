@@ -75,7 +75,7 @@ globalThis.fetch = async (url, options) => {
   const method = String(url).split('/').at(-1);
   const body = JSON.parse(options.body);
   webhookCalls.push({ method, body });
-  if (method === 'getMe') return Response.json({ ok: true, result: { id: 100, username: 'LetovoFitBot', supports_guest_queries: true } });
+  if (method === 'getMe') return Response.json({ ok: true, result: { id: 100, username: 'LetovoFitBot', supports_guest_queries: true, supports_inline_queries: true } });
   if (method === 'setMySettings') return Response.json({ ok: true, result: true });
   if (method === 'getWebhookInfo') return Response.json({ ok: true, result: {
     url: 'https://fixture.invalid/api/telegram', allowed_updates: ['message', 'callback_query'],
@@ -87,7 +87,7 @@ const restored = await checkTelegramConnection({ TELEGRAM_BOT_TOKEN: '100:fixtur
 assert.equal(restored.status, 'webhook_restored');
 const setWebhook = webhookCalls.find((call) => call.method === 'setWebhook');
 assert.deepEqual(setWebhook.body.allowed_updates, ['message', 'callback_query', 'inline_query', 'guest_message']);
-assert.deepEqual(webhookCalls.find(call => call.method === 'setMySettings').body, { supports_guest_queries: true, callback_query_mode: 'auto' });
+assert.deepEqual(webhookCalls.find(call => call.method === 'setMySettings').body, { supports_guest_queries: true, supports_inline_queries: false, callback_query_mode: 'auto' });
 
 webhookCalls.length = 0;
 globalThis.fetch = async (url, options) => {
@@ -97,11 +97,29 @@ globalThis.fetch = async (url, options) => {
   if (method === 'getWebhookInfo') return Response.json({ ok: true, result: {
     url: 'https://fixture.invalid/api/telegram',
     allowed_updates: ['message', 'callback_query', 'inline_query', 'guest_message'],
+    last_error_message: 'An old delivery timeout', pending_update_count: 0,
   } });
   throw new Error(`Unexpected Telegram method: ${method}`);
 };
 const connected = await checkTelegramConnection({ TELEGRAM_BOT_TOKEN: '100:fixture', TELEGRAM_WEBHOOK_SECRET: 'hook-secret' }, 'https://fixture.invalid');
 assert.equal(connected.status, 'connected');
 assert.ok(!webhookCalls.some((call) => call.method === 'setWebhook'), 'No needless webhook reset');
+assert.ok(!webhookCalls.some((call) => call.method === 'setMySettings'), 'Already configured guest-only mode does not need resetting');
+
+// Inline mode must also be disabled when Guest Mode and webhook are already set.
+const configuredFetch = globalThis.fetch;
+webhookCalls.length = 0;
+globalThis.fetch = async (url, options) => {
+  const method = String(url).split('/').at(-1);
+  if (method === 'getMe') return Response.json({ok:true,result:{username:'LetovoFitBot',supports_guest_queries:true,supports_inline_queries:true}});
+  if (method === 'setMySettings') {
+    const body=JSON.parse(options.body);assert.equal(body.supports_inline_queries,false);
+    webhookCalls.push({method,body});return Response.json({ok:true,result:true});
+  }
+  return configuredFetch(url,options);
+};
+assert.equal((await checkTelegramConnection({ TELEGRAM_BOT_TOKEN:'100:fixture', TELEGRAM_WEBHOOK_SECRET:'hook-secret' },'https://fixture.invalid')).status,'connected');
+assert.equal(webhookCalls.filter(call=>call.method==='setMySettings').length,1);
+assert.ok(!webhookCalls.some(call=>call.method==='setWebhook'));
 
 console.log('Inline mode passed: Russian venue search, main card, no venue start parameter, injected answer flags/button, no mutations or LLM, webhook routing and inline_query restoration');
