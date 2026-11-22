@@ -1,0 +1,15 @@
+import assert from 'node:assert/strict';
+import {mountTelegramFullscreen} from '../public/telegram-fullscreen.mjs';
+const make=(overrides={})=>{const events={},css={},root={dataset:{},style:{setProperty:(k,v)=>css[k]=v}};let requests=0,expands=0,layouts=0;
+const telegram={isFullscreen:false,isVersionAtLeast:v=>v==='8.0',requestFullscreen:()=>requests++,expand:()=>expands++,onEvent:(n,cb)=>events[n]=cb,...overrides};
+mountTelegramFullscreen(telegram,root,()=>layouts++);return {telegram,events,root,css,get requests(){return requests},get expands(){return expands},get layouts(){return layouts}};};
+const modern=make();assert.equal(modern.requests,1);assert.equal(modern.expands,1);
+modern.telegram.isFullscreen=true;modern.telegram.safeAreaInset={top:24,bottom:12};modern.telegram.contentSafeAreaInset={top:42,left:4};modern.events.fullscreenChanged();
+assert.equal(modern.root.dataset.telegramFullscreen,'true');assert.equal(modern.css['--tg-safe-area-inset-top'],'24px');assert.equal(modern.css['--tg-content-safe-area-inset-top'],'42px');
+modern.telegram.isFullscreen=false;modern.events.fullscreenChanged();assert.equal(modern.requests,1,'do not force fullscreen again after manual exit');
+modern.events.fullscreenFailed({error:'UNSUPPORTED'});assert.equal(modern.expands,2);
+assert.equal(make({isVersionAtLeast:()=>false}).requests,0);
+assert.equal(make({isFullscreen:true}).requests,0);
+assert.equal(make({requestFullscreen:undefined}).expands,1);
+assert.doesNotThrow(()=>make({requestFullscreen:()=>{throw new Error('unsupported')}}));
+console.log('Telegram fullscreen: launch request, version guards, safe areas, fallback and manual exit passed');

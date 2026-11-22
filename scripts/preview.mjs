@@ -12,7 +12,7 @@ const known = new Map([
   ...['schematic','satellite'].flatMap(style=>['nw','ne','sw','se'].map(q=>[`/maps/letovo-${style}-hd-${q}.jpg`,[`maps/letovo-${style}-hd-${q}.jpg`,'image/jpeg']])),
   ['/brand/letovofit-avatar.png', ['brand/letovofit-avatar.png', 'image/png']],
   ...['style', 'search'].map((name) => [`/${name}.css`, [`${name}.css`, 'text/css']]),
-  ...['app', 'domain', 'demo', 'campus', 'campus-schematic', 'campus-satellite', 'search', 'progress-wheel', 'notifications', 'weather', 'weather-ui', 'map-gestures', 'telegram-gestures', 'schedule-drawer', 'date-time-controls', 'map-hd'].map((name) => [`/${name}.mjs`, [`${name}.mjs`, 'text/javascript']]),
+  ...['app', 'domain', 'demo', 'campus', 'campus-schematic', 'campus-satellite', 'search', 'progress-wheel', 'notifications', 'weather', 'weather-ui', 'map-gestures', 'telegram-gestures', 'telegram-fullscreen', 'schedule-drawer', 'date-time-controls', 'map-hd'].map((name) => [`/${name}.mjs`, [`${name}.mjs`, 'text/javascript']]),
 ]);
 
 createServer(async (req, res) => {

@@ -1,3 +1,4 @@
+import { mountTelegramFullscreen } from './telegram-fullscreen.mjs';
 import { mountDateTimeControls } from './date-time-controls.mjs';
 import { mountScheduleDrawer } from './schedule-drawer.mjs';
 import { mountBookingWeather } from './weather-ui.mjs';
@@ -57,7 +58,7 @@ let botWriteAccess = Boolean(telegram?.initDataUnsafe?.user?.allows_write_to_pm)
 
 telegram?.ready?.();
 if (!isDemo) {
-  telegram?.expand?.();
+  mountTelegramFullscreen(telegram, document.documentElement, () => requestAnimationFrame(queueMapResize));
   syncTelegramMapGestures(telegram, true);
   telegram?.setHeaderColor?.('#142019');
   telegram?.setBackgroundColor?.('#142019');
