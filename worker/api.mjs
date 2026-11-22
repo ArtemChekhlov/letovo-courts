@@ -1449,18 +1449,20 @@ export function assistantServices(env) {
     return {profile:{profileComplete:profileComplete(user),bookingPreferences:bookingPreferences(user.booking_preferences)},
       mine:data.mine.filter(game=>timeAt(game.date,game.endMinute)>Date.now()).sort((a,b)=>timeAt(a.date,a.startMinute)-timeAt(b.date,b.startMinute)).slice(0,30).map(({id,venueId,date,startMinute,endMinute,visibility,relation,revision,originalEndMinute})=>({id,venueId,date,startMinute,endMinute,visibility,relation,revision,originalEndMinute})),
       recent:data.mine.filter(game=>game.relation==='mine'&&timeAt(game.date,game.endMinute)<=Date.now()).sort((a,b)=>timeAt(b.date,b.endMinute)-timeAt(a.date,a.endMinute)).slice(0,10).map(({id,venueId,date,startMinute,endMinute,visibility,relation,revision,originalEndMinute})=>({id,venueId,date,startMinute,endMinute,visibility,relation,revision,originalEndMinute})),
-      venues:VENUES.map(({id,name,sport})=>({id,name,sport})),currentDate:today()};
+      venues:VENUES.map(({id,name,sport})=>({id,name,sport})),
+      friends:data.friends.filter(friend=>friend.status==='accepted').slice(0,30).map(({name,username})=>({name,username})),currentDate:today()};
   }
-  async function search(userId, criteria = {}) {
+  async function availability(userId, criteria = {}) {
     const day=criteria.date??today(), now=Date.now();
     if (!isDateKey(day)||day<today(now)||day>moveDate(today(now),14)) throw new RequestError(400,'Выбери день в ближайшие две недели.');
     const user=await statement(env.DB,'SELECT booking_preferences FROM users WHERE id = ?',userId).first();
-    if(!user) return [];
+    if(!user) return {options:[],reason:'profile_missing'};
     const preferences=bookingPreferences(user.booking_preferences);
     const data=await state(env.DB,userId,day,now);
     const requestedSport=String(criteria.sport??'').toLocaleLowerCase('ru');
     const places=VENUES.filter(place=>(!criteria.venueId||criteria.venueId===place.id)
       &&(!requestedSport||[place.sport.toLocaleLowerCase('ru'),place.id,place.name.toLocaleLowerCase('ru')].includes(requestedSport)));
+    if(!places.length) throw new RequestError(400,'Не удалось сопоставить вид спорта и площадку. Уточни площадку — это не означает, что она занята.');
     const maxParticipants=criteria.maxParticipants??preferences.maxParticipants;
     const minParticipants=criteria.minParticipants??Math.min(preferences.minParticipants,maxParticipants);
     const visibility=criteria.visibility??preferences.visibility, audience=criteria.audience??preferences.audience;
@@ -1476,20 +1478,23 @@ export function assistantServices(env) {
     const lists=places.map(place=>{
       if(duration>bookingDurationLimit(place.id))return [];
       const options=[];
-      for(let start=earliest;start+duration<=latest&&options.length<2;start+=15){
-        const end=start+duration;
-        if(data.bookings.some(game=>game.venueId===place.id&&game.startMinute<end&&game.endMinute>start)
-          ||data.mine.some(game=>game.date===day&&game.startMinute<end&&game.endMinute>start))continue;
-        const neighbors=data.mine.filter(game=>game.date===day&&game.venueId===place.id&&game.relation==='mine');
-        let left=start,right=end;
-        for(let pass=0;pass<neighbors.length;pass++)for(const game of neighbors){if(game.startMinute<=right+15&&game.endMinute>=left-15){left=Math.min(left,game.startMinute);right=Math.max(right,game.endMinute);}}
-        if(right-left>bookingDurationLimit(place.id))continue;
-        options.push({venueId:place.id,venueName:place.name,date:day,startMinute:start,endMinute:end,maxParticipants,minParticipants,visibility,audience,gameFormat,skillLevel});
+      let cursor=earliest;
+      while(cursor+duration<=latest&&options.length<2){
+        const found=findWatchWindow({venueId:place.id,date:day,startMinute:cursor,endMinute:latest,minDuration:duration},data.bookings,data.mine,now);
+        if(!found)break;
+        options.push({venueId:place.id,venueName:place.name,date:day,...found,maxParticipants,minParticipants,visibility,audience,gameFormat,skillLevel});
+        cursor=found.startMinute+15;
       }
       return options;
     });
-    return [0,1].flatMap(index=>lists.map(list=>list[index]).filter(Boolean)).slice(0,6);
+    const options=[0,1].flatMap(index=>lists.map(list=>list[index]).filter(Boolean)).slice(0,6);
+    const personalConflicts=data.mine.filter(game=>game.date===day&&game.startMinute<latest&&game.endMinute>earliest)
+      .map(game=>({venueName:venueNames.get(game.venueId),startMinute:game.startMinute,endMinute:game.endMinute}));
+    const venueHasSpace=places.some(place=>findWatchWindow({venueId:place.id,date:day,startMinute:earliest,endMinute:latest,minDuration:duration},data.bookings,[],now));
+    return {options,date:day,duration,startMinute:earliest,endMinute:latest,venues:places.map(place=>place.name),personalConflicts,
+      reason:options.length?'available':latest-earliest<duration?'window_too_short':venueHasSpace?'personal_conflict':'venue_busy'};
   }
+  async function search(userId, criteria = {}) {return (await availability(userId,criteria)).options;}
   async function book(userId, option) {
     await requireProfileComplete(env.DB,userId);
     const {venueId,date,startMinute,endMinute,maxParticipants,minParticipants,visibility,audience,gameFormat,skillLevel}=option;
@@ -1579,7 +1584,7 @@ export function assistantServices(env) {
     if (conflict) throw new RequestError(409, conflict);
     throw error;
   }};
-  return {snapshot,search,book:guard(book),cancel:guard(cancel),invite,reschedule:guard(reschedule),repeat:guard(repeat),leave:guard(leave),
+  return {snapshot,search,availability,book:guard(book),cancel:guard(cancel),invite,reschedule:guard(reschedule),repeat:guard(repeat),leave:guard(leave),
     card:(userId,chatId,bookingId,extra)=>sendGameCard(env,userId,chatId,bookingId,extra),
     send:(chatId,text,options)=>sendBotMessage(env,chatId,text,options),telegram:(method,payload)=>callTelegramBotApi(env,method,payload)};
 }
