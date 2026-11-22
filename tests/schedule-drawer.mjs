@@ -20,3 +20,17 @@ let prevented=false;send('click',0,{detail:1,preventDefault(){prevented=true;},s
 prevented=false;send('click',0,{detail:0,preventDefault(){prevented=true;},stopImmediatePropagation(){}});assert.equal(prevented,false,'keyboard click remains accessible');
 enabled=false;send('pointerdown');send('pointermove',400);assert.equal(sheet.style.transform,undefined);
 console.log('schedule-drawer: pointer tracking, release threshold, snap-back, cancellation and click suppression passed');
+
+const animations=[];
+const animate=(frames,options)=>{const animation={frames,options,cancelled:false,cancel(){this.cancelled=true;}};animations.push(animation);return animation;};
+sheet.animate=animate;backdrop.animate=animate;
+enabled=true;drawer.enter();assert.equal(animations.length,2);
+assert.equal(animations[0].frames[0].transform,'translateY(100%)');
+assert.equal(animations[0].frames[1].transform,'translateY(0)');
+sheet.getBoundingClientRect=()=>({height:600,bottom:800});globalThis.innerHeight=700;
+send('pointerdown',100);send('pointermove',120);
+assert.equal(sheet.style.transform,'translateY(120px)','grabbing the entering panel preserves its visible offset');
+assert.ok(animations.every(animation=>animation.cancelled));drawer.reset();
+globalThis.matchMedia=()=>({matches:true});drawer.enter();assert.equal(animations.length,2,'reduced motion skips the entrance');
+delete globalThis.matchMedia;delete globalThis.innerHeight;
+console.log('Drawer entrance: slide/fade, interruption without jump, reset and reduced motion passed');

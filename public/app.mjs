@@ -794,6 +794,7 @@ function setTab(next) {
 }
 
 function selectVenue(id, control) {
+  const wasOpen = document.body.classList.contains('schedule-open');
   const next = venueFor(id);
   if (!next) return;
   venue = next;
@@ -809,6 +810,7 @@ function selectVenue(id, control) {
     document.querySelector('.close-schedule').focus({ preventScroll: true });
   }
   renderSchedule({ reset: true });
+  if (mobile.matches && !wasOpen) scheduleDrawer?.enter();
   resetBackButton();
 }
 
