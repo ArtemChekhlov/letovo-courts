@@ -528,3 +528,11 @@ dialog::backdrop{background:#0c180fc2}
 .game-search__form>.dt-interval,.game-search__form>.dt-durations,.game-search__form>button[type=submit]{grid-column:1/-1}
 .game-search__form>.dt-interval{margin-top:0}
 @media(max-width:760px){.game-search__form{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+.schedule-drag-area{display:contents}
+@media(max-width:760px){
+  .schedule-drag-area{display:flex;flex-direction:column;flex:none;touch-action:none;cursor:grab;user-select:none;margin:-8px calc(-14px - var(--safe-right)) 0 calc(-14px - var(--safe-left));padding:8px calc(14px + var(--safe-right)) 0 calc(14px + var(--safe-left))}
+  .is-sheet-dragging .schedule-drag-area{cursor:grabbing}
+  .schedule-drag-area .close-schedule{cursor:pointer}
+}
+@media(max-width:760px) and (max-height:470px){.schedule-drag-area{position:sticky;top:-8px;z-index:2;background:var(--paper)}.schedule-drag-area .schedule-head{position:static}}

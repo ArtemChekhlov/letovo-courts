@@ -34,3 +34,13 @@ assert.ok(animations.every(animation=>animation.cancelled));drawer.reset();
 globalThis.matchMedia=()=>({matches:true});drawer.enter();assert.equal(animations.length,2,'reduced motion skips the entrance');
 delete globalThis.matchMedia;delete globalThis.innerHeight;
 console.log('Drawer entrance: slide/fade, interruption without jump, reset and reduced motion passed');
+
+const headerEvents=new Map();let headerCapture=0,headerRelease=0;
+const dragArea={addEventListener:(name,fn)=>headerEvents.set(name,fn),setPointerCapture:()=>headerCapture++,releasePointerCapture:()=>headerRelease++};
+const headerDrawer=mountScheduleDrawer({sheet,handle,dragArea,backdrop,isEnabled:()=>true,onClose:()=>{throw new Error('unexpected close')}});
+const headerSend=(type,clientY,target)=>headerEvents.get(type)({type,clientY,target,pointerId:2,button:0,preventDefault(){}});
+headerSend('pointerdown',100,{closest:()=>({})});assert.equal(headerCapture,0,'the close button must remain a normal clickable control');
+headerSend('pointerdown',100,{closest:()=>null});headerSend('pointermove',160);
+assert.equal(headerCapture,1);assert.equal(sheet.style.transform,'translateY(60px)','the title/header drags the whole panel');
+headerDrawer.reset();assert.equal(headerRelease,1);assert.equal(sheet.style.transform,undefined);
+console.log('Drawer header: title dragging, pointer capture and interactive button exclusion passed');

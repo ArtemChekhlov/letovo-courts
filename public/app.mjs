@@ -1781,6 +1781,6 @@ renderMap();
 revealVenue(venue.id);
 void loadDay(true);
 
-scheduleDrawer = mountScheduleDrawer({sheet:schedule, handle:document.querySelector('.drawer-handle'),
+scheduleDrawer = mountScheduleDrawer({sheet:schedule, handle:document.querySelector('.drawer-handle'), dragArea:document.querySelector('.schedule-drag-area'),
   backdrop:document.querySelector('.drawer-backdrop'),
   isEnabled:() => mobile.matches && document.body.classList.contains('schedule-open'), onClose:closeSchedule});

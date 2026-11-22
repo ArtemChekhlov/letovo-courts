@@ -61,11 +61,13 @@
         </div>
         <button type="button" class="drawer-backdrop" data-action="close-schedule" tabindex="-1" aria-label="Закрыть расписание"></button>
         <aside class="schedule-card" id="schedule-card" aria-labelledby="schedule-title">
+          <div class="schedule-drag-area">
           <button type="button" class="drawer-handle plain" data-action="close-schedule" aria-label="Закрыть расписание" title="Потяни вниз, чтобы закрыть"><svg width="34" height="4" viewBox="0 0 34 4" aria-hidden="true"><rect width="34" height="4" rx="2" fill="currentColor"/></svg></button>
           <div class="schedule-head">
             <div class="venue-emblem" id="venue-emblem"></div>
             <div class="venue-heading"><h2 id="schedule-title">Стадион</h2><p id="venue-detail"></p></div>
             <button type="button" class="plain circle close-schedule" data-action="close-schedule" aria-label="Закрыть расписание"><span class="icon" aria-hidden="true">close</span></button>
+          </div>
           </div>
           <div class="schedule-date">
             <div class="date-title"><span class="icon" aria-hidden="true">calendar_month</span><div><strong id="date-title">Сегодня</strong><small id="date-long"></small></div></div>
