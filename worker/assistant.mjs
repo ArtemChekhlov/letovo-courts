@@ -297,7 +297,7 @@ export async function handleAiUpdate(update, env, services) {
     const plan = /^(?:мои (?:игры|брони)|покажи (?:мои )?(?:игры|брони))[.!?]*$/iu.test(text.trim())
       ? {intent:'list',reply:'Твои игры.'}
       : await aiPlan(text, { ...context, currentTime: aiClock(Date.now()),
-        currentActor: { id: actorId, name: historyAuthor(message.from) } }, history, env, {deadline});
+        currentActor: { id: actorId, name: historyAuthor(message.from) } }, history, env, {deadline,onReply:services.partial});
     await recordBotAudit(env,'plan',{plan,elapsedMs:Math.max(0,Date.now()-requestedAt)});
     const progressText={search:'Проверяю свободное время…',book:'Проверяю свободное время…',cancel:'Проверяю твою бронь…',invite:'Проверяю игру и получателя приглашения…',
       reschedule:'Проверяю возможность переноса…',repeat:'Проверяю время для повторной игры…',leave:'Проверяю состав игры…',list:'Загружаю твои игры…',chat:'Готовлю ответ…'};

@@ -1,3 +1,4 @@
+import { readAssistantCompletion } from './assistant-stream.mjs';
 const aiChatUrl = "https://llm.letovo.site/api/chat/completions", aiSttUrl = "https://llm.letovo.site/api/v1/audio/transcriptions";
 const aiModel = "deepseek-v4-flash", aiMaxBytes = 8 * 1024 * 1024;
 export const AI_HISTORY_MESSAGES = 40;
@@ -75,7 +76,7 @@ function aiValidatePlan(value) {
   }
   return plan;
 }
-export async function aiPlan(text, context, history, env, {deadline} = {}) {
+export async function aiPlan(text, context, history, env, {deadline,onReply} = {}) {
   if (typeof text !== "string" || !text.trim()) aiFail("Напиши запрос текстом.");
   if (!env?.LETOVO_API_KEY) aiFail("Сервис ассистента не настроен.");
   const currentDate = aiDate(context?.currentDate);
@@ -110,15 +111,15 @@ export async function aiPlan(text, context, history, env, {deadline} = {}) {
     "intent=list — пользователь просит список своих предстоящих игр/броней (мои игры, покажи брони). Другие поля null.",
     "Не выполняй массовые действия и не выбирай бронь наугад. Вопросы «как перенести/повторить/выйти», отрицания «не переноси/не повторяй/не выходи» — intent=chat без изменений.",
     "Пример: «Перенеси мою игру завтра в 11:00 на пятницу в 18:00» — sourceDate=завтра, sourceStartMinute=660, date=пятница, startMinute=1080. «Повтори последнюю игру в субботу» — источник из recent, date=суббота, startMinute=null.",
-    "reply — краткий следующий шаг для пользователя. Если действие не выполнено, не утверждай, что оно выполнено.",
+    "reply — краткий следующий шаг для пользователя. Если действие не выполнено, не утверждай, что оно выполнено. intent записывай первым полем, reply последним. После reply не добавляй других полей. При intent=chat reply — только публичный ответ, без рассуждений и служебных данных.",
   ].join("\n");
   const response = await fetch(aiChatUrl, {
     method: "POST", redirect: "manual", signal: AbortSignal.timeout(aiRequestBudget(deadline)),
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${env.LETOVO_API_KEY}` },
-    body: JSON.stringify({ model: aiModel, messages: [{ role: "system", content: system }, { role: "system", content: `Context: ${safeContext}` }, ...safeHistory, { role: "user", content: aiClean(text, 4000) }], stream: false, max_tokens: 1200, thinking: {type:"disabled"}, reasoning_effort: "low", response_format: { type: "json_object" } }),
+    body: JSON.stringify({ model: aiModel, messages: [{ role: "system", content: system }, { role: "system", content: `Context: ${safeContext}` }, ...safeHistory, { role: "user", content: aiClean(text, 4000) }], stream: true, max_tokens: 1200, thinking: {type:"disabled"}, reasoning_effort: "low", response_format: { type: "json_object" } }),
   }).catch(() => aiFail("Ассистент временно недоступен."));
   if (!response.ok) aiFail(`Школьный API ответил HTTP ${response.status}.`);
-  const data = await response.json().catch(() => null), raw = data?.choices?.[0]?.message?.content;
+  const raw = await readAssistantCompletion(response,{onReply,validatePrefix:aiValidatePlan});
   if (typeof raw !== "string" || !raw.trim()) aiFail("Модель не вернула план.");
   let parsed;
   try { parsed = JSON.parse(raw.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "")); } catch { aiFail("Модель вернула некорректный JSON."); }

@@ -21,6 +21,15 @@ assert.ok(calls.every(call=>!/[\ud800-\udbff]$/.test(call.body.text)),'No split 
 const finished=calls.length;await inline.progress('Поздний статус');assert.equal(calls.length,finished,'No stale progress after final answer');
 
 calls.length=0;now=0;
+const realStream=createReplyStream({telegram,inlineMessageId:'stream-inline',now:()=>now,pause});
+now=2000;await realStream.partial('Привет, я');
+now=3300;await realStream.partial('Привет, я тут.');
+await realStream.progress('Готовлю ответ…');
+assert.equal(calls.at(-1).body.text,'Привет, я тут.','A status must not overwrite streamed public content');
+await realStream.finish('Привет, я тут.');
+assert.equal(calls.length,3,'Already streamed replies do not replay a decorative reveal');
+
+calls.length=0;now=0;
 const privateStream=createReplyStream({telegram,chatId:42,now:()=>now,pause});
 await privateStream.progress('Разбираю запрос…');
 assert.equal(calls[0].method,'sendMessageDraft');

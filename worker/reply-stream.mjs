@@ -1,10 +1,10 @@
 const replyPause = ms => new Promise(resolve => setTimeout(resolve,ms));
 
-// Only validated, user-facing replies enter finish(). Planner JSON and private
-// reasoning never enter this renderer. Updates share one guest message/draft.
+// Partial previews contain only a public chat reply; action results enter after
+// validation. Planner JSON/reasoning never enter this shared message/draft.
 export function createReplyStream({telegram,previewTelegram=telegram,inlineMessageId,chatId,threadId,now=Date.now,pause=replyPause,minIntervalMs=1100}) {
   const startedAt=now(),draftId=Math.floor(Math.random()*2_000_000_000)+1;
-  let lastAt=inlineMessageId?startedAt:-Infinity,lastText='',lastStatus='',closed=false,draftSupported=true,heartbeat=null;
+  let lastAt=inlineMessageId?startedAt:-Infinity,lastText='',lastStatus='',closed=false,draftSupported=true,heartbeat=null,publicStarted=false;
   let queue=Promise.resolve();
   const target=inlineMessageId?{inline_message_id:inlineMessageId}:{chat_id:chatId,...(threadId?{message_thread_id:threadId}:{})};
   function enqueue(job) { const next=queue.then(job);queue=next.catch(()=>{});return next; }
@@ -37,8 +37,16 @@ export function createReplyStream({telegram,previewTelegram=telegram,inlineMessa
     },8000);
   }
   async function progress(text) {
-    if(closed)return;
+    if(closed||publicStarted)return;
     lastStatus=String(text).slice(0,4000);
+    if(now()-lastAt<minIntervalMs)return;
+    if(!inlineMessageId&&heartbeat===null)refresh();
+    await enqueue(()=>closed?undefined:emit(lastStatus)).catch(()=>{});
+  }
+  async function partial(text) {
+    if(closed||!text)return;
+    publicStarted=true;
+    lastStatus=String(text).slice(0,1200);
     if(now()-lastAt<minIntervalMs)return;
     if(!inlineMessageId&&heartbeat===null)refresh();
     await enqueue(()=>closed?undefined:emit(lastStatus)).catch(()=>{});
@@ -50,7 +58,7 @@ export function createReplyStream({telegram,previewTelegram=telegram,inlineMessa
       const complete=String(text).slice(0,4000),chars=Array.from(complete);
       // Fast responses are delivered immediately. Slow, longer responses are
       // revealed in a few bounded frames, without splitting Unicode symbols.
-      if(now()-startedAt>=1500&&chars.length>180) {
+      if(!publicStarted&&now()-startedAt>=1500&&chars.length>180) {
         for(const ratio of chars.length>900?[0.4,0.75]:[0.55]) {
           const prefix=chars.slice(0,Math.floor(chars.length*ratio)).join('');
           try {const result=await emit(prefix);if(result?.ok===false)break;} catch {break;}
@@ -61,7 +69,7 @@ export function createReplyStream({telegram,previewTelegram=telegram,inlineMessa
       return telegram('sendMessage',{...options,...target,text:complete});
     });
   }
-  return {progress,finish,close:stop};
+  return {progress,partial,finish,close:stop};
 }
 
 export function withPrivateReplyStream(services,message) {
@@ -71,6 +79,7 @@ export function withPrivateReplyStream(services,message) {
   return {
     ...services,
     progress:text=>stream.progress(text),
+    partial:text=>stream.partial(text),
     send:async(chatId,text,options={})=>{
       if(String(chatId)!==String(message.chat.id)||finalSent)return services.send(chatId,text,options);
       finalSent=true;

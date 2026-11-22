@@ -36,6 +36,7 @@ export async function handleGuestUpdate(update, env, services) {
     ...services,
     card: undefined,
     progress:text=>stream.progress(text),
+    partial:text=>stream.partial(text),
     snapshot: async (...args) => ({ ...await services.snapshot(...args),
       replyContext: String(message.reply_to_message?.text ?? message.reply_to_message?.caption ?? '').slice(0, 2000) }),
     send: async (chatId, text, options = {}) => {
