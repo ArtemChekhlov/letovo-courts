@@ -4,29 +4,6 @@ export const AI_HISTORY_MESSAGES = 40;
 export const AI_HISTORY_TTL_MS = 24 * 60 * 60_000;
 export const AI_HISTORY_CONTENT_LIMIT = 2000;
 
-// Limited outage fallback: offers only, never an inferred booking or mutation.
-export function aiBasicSearch(text, context) {
-  if (/^(?:отмени|сними)\s+(?:мою\s+)?(?:бронь|бронирование)[.!?\s]*$/iu.test(text)) return { intent: 'cancel', reply: 'Выбери свою бронь для отмены.' };
-  if (/(?:^|\s)не(?:\s|$)|отмен|сним|перенес|повтор|приглас|позови|вый|убер|убир|как\s/iu.test(text)) return null;
-  if (!/заброн|запиши|найди|подбери|поигра|свобод/iu.test(text)) return null;
-  const sport = [[/футбол|стадион/iu, 'Футбол'], [/теннис|корт/iu, 'Теннис'], [/баскетбол/iu, 'Баскетбол'],
-    [/волейбол/iu, 'Волейбол'], [/турник|воркаут/iu, 'Турники']].find(([pattern]) => pattern.test(text))?.[1];
-  const day = /послезавтра/iu.test(text) ? 2 : /завтра/iu.test(text) ? 1 : /сегодня/iu.test(text) ? 0 : null;
-  if (!sport || day == null || !/^\d{4}-\d{2}-\d{2}$/.test(context.currentDate ?? '')) return null;
-  const date = new Date(`${context.currentDate}T00:00:00Z`);
-  date.setUTCDate(date.getUTCDate() + day);
-  const clock = [...text.matchAll(/(?:^|\s)(?:в|на|с)\s+(\d{1,2})(?::(\d{2}))?(?!\d)/giu)]
-    .find(match => !/^\s*(?:час|ч(?:\s|$)|мин)/iu.test(text.slice(match.index + match[0].length)));
-  const startMinute = clock ? Number(clock[1]) * 60 + Number(clock[2] ?? 0) : undefined;
-  if (clock && (Number(clock[1]) < 9 || Number(clock[1]) >= 21 || Number(clock[2] ?? 0) > 59)) return null;
-  const length = /на\s+(\d+)\s*(час|ч(?=\s|$)|мин)/iu.exec(text);
-  const duration = /на\s+полчаса/iu.test(text) ? 30 : /на\s+час(?:\s|$)/iu.test(text) ? 60
-    : length ? Number(length[1]) * (/^мин/iu.test(length[2]) ? 1 : 60) : undefined;
-  if (duration != null && (duration < 1 || duration > 180)) return null;
-  // Unsupported named dates and time windows must not be silently simplified.
-  if (/\d{4}-\d{2}-\d{2}|\d{1,2}[./]\d{1,2}|до\s+\d|–|—|\d\s*-\s*\d|понедельник|вторник|сред[ау]|четверг|пятниц|суббот|воскресень|или|человек|игрок|участник|закрыт|открыт|друз|команд|уров|(?:корт|площадк|турник)[а-яё]*\s*(?:№\s*)?\d|перв|втор|трет/iu.test(text)) return null;
-  return { intent: 'search', sport, date: date.toISOString().slice(0, 10), startMinute, duration, reply: 'Подберу свободные варианты.' };
-}
 const aiIntents = new Set(["search", "book", "cancel", "invite", "chat", "reschedule", "repeat", "leave", "list"]), aiAudiences = new Set(["all", "friends"]), aiVisibilities = new Set(["open", "closed"]);
 const aiFormats = new Set(["casual", "competitive"]), aiSkills = new Set(["any", "beginner", "intermediate", "advanced"]);
 const aiFail = (message) => { throw new Error(message); };

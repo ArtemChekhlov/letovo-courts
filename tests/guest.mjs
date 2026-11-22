@@ -102,12 +102,6 @@ try {
   await update({ guest_message: { ...guest('guest-friend-cancel', 'Отмени мою бронь на футбол сегодня в 19:00', 42), from: { id: 43 } } });
   assert.equal(count(), 1, 'Shared context never grants a friend ownership of the requester booking');
   assert.match(answers().at(-1).body.result.input_message_content.message_text, /Не нашёл подходящей своей/);
-  failModel = true;
-  await update({ guest_message: guest('guest-cancel-fallback', '@LetovoFitBot отмени бронь', 43) });
-  assert.match(answers().at(-1).body.result.input_message_content.message_text, /Школьный ИИ временно недоступен/);
-  assert.match(answers().at(-1).body.result.reply_markup.inline_keyboard[0][0].callback_data, /^ai:b:/);
-  assert.equal(count(), 1, 'Offline cancellation still requires confirmation');
-  failModel = false;
   await update({ guest_message: guest('guest-cancel', 'Отмени мою бронь на футбол сегодня в 19:00', 99) });
   assert.equal(count(), 1, 'Guest cancellation requires confirmation');
   const cancelButton = answers().at(-1).body.result.reply_markup.inline_keyboard[0][0].callback_data;
@@ -125,18 +119,11 @@ try {
   assert.equal(calls.at(-1).method, 'answerCallbackQuery');
   assert.match(calls.at(-1).body.text, /устарела/);
 
-  const beforeHelp = modelCalls;
-  await update({ guest_message: guest('guest-help', '@letovofitbot что ты можешь?') });
-  assert.equal(modelCalls, beforeHelp, 'Basic help works even when the LLM is down');
-  assert.match(answers().at(-1).body.result.input_message_content.message_text, /Бронь:/);
   failModel = true;
   await update({ guest_message: guest('guest-model-outage', '@LetovoFitBot подбери теннис') });
   assert.match(answers().at(-1).body.result.input_message_content.message_text, /Школьный ИИ сейчас не ответил/);
   assert.equal(count(), 0, 'API outage cannot create or cancel a booking');
-  await update({ guest_message: guest('guest-basic-fallback', '@LetovoFitBot Забронь на 19 сегодня на футбол') });
-  assert.match(answers().at(-1).body.result.input_message_content.message_text, /Школьный ИИ временно недоступен/);
-  assert.match(answers().at(-1).body.result.reply_markup.inline_keyboard[0][0].callback_data, /^ai:b:/);
-  assert.equal(count(), 0, 'Basic fallback only proposes a booking');
+
 
   const settings = [];
   globalThis.fetch = async (url, options) => {

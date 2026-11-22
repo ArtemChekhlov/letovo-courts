@@ -1,6 +1,6 @@
 import { loadSchoolForecast } from './weather.mjs';
 import { summarizeWeather } from '../public/weather.mjs';
-import { AI_HISTORY_MESSAGES, AI_HISTORY_TTL_MS, AI_HISTORY_CONTENT_LIMIT, aiBasicSearch, aiPlan, aiTranscribe } from './assistant-llm.mjs';
+import { AI_HISTORY_MESSAGES, AI_HISTORY_TTL_MS, AI_HISTORY_CONTENT_LIMIT, aiPlan, aiTranscribe } from './assistant-llm.mjs';
 import { sharedHistoryScope, historyAuthor, beginSharedHistory, loadSharedHistory, finishSharedHistory } from './assistant-history.mjs';
 
 const aiAppLink = 'https://t.me/LetovoFitBot?startapp';
@@ -224,9 +224,8 @@ export async function handleAiUpdate(update, env, services) {
   const extra = { ...(message.message_thread_id ? { message_thread_id: message.message_thread_id } : {}) };
   try {
     if (group && await aiGroupCommand(message, text, env, services)) return true;
-    const quickHelp = /^(?:что ты (?:можешь|умеешь)|помощь|help)[?!.\s]*$/iu.test(text.replace(/@LetovoFitBot\b/ig, '').trim());
-    if (/^\/(start|help)(?:@\w+)?(?:\s|$)/i.test(text) || quickHelp) {
-      const help = quickHelp || /^\/help(?:@\w+)?(?:\s|$)/i.test(text);
+    if (/^\/(start|help)(?:@\w+)?(?:\s|$)/i.test(text)) {
+      const help = /^\/help(?:@\w+)?(?:\s|$)/i.test(text);
       const reply = help
         ? 'Можно писать текстом или отправлять голосовые.\n\nБронь: «Теннис завтра в 17:00 на час».\nПеренос: «Перенеси ближайшую игру на завтра в 18:00».\nОтмена: «Отмени мою бронь на теннис».\nПовтор: «Повтори последнюю игру в субботу».\nМои игры: «Мои игры».\n\nЧтобы пригласить друга, укажи @username. В группе обращайся через @LetovoFitBot или /play. Администратор может включить предложения: /suggest 18:00.'
         : 'Привет! Помогу забронировать площадку в Летово.\n\nНапиши или отправь голосовое:\n«Теннис завтра в 17:00 на час».\n\nКарта и твои игры — по кнопке ниже. Подробности — /help.';
@@ -254,20 +253,10 @@ export async function handleAiUpdate(update, env, services) {
     }
     stage = 'model';
     const requestedAt = Date.now();
-    let plan, basicFallback = false;
-    if (/^(?:мои (?:игры|брони)|покажи (?:мои )?(?:игры|брони))[.!?]*$/iu.test(text.trim())) plan = {intent:'list',reply:'Твои игры.'};
-    else try {
-      plan = await aiPlan(text, { ...context, currentTime: aiClock(Date.now()),
+    const plan = /^(?:мои (?:игры|брони)|покажи (?:мои )?(?:игры|брони))[.!?]*$/iu.test(text.trim())
+      ? {intent:'list',reply:'Твои игры.'}
+      : await aiPlan(text, { ...context, currentTime: aiClock(Date.now()),
         currentActor: { id: actorId, name: historyAuthor(message.from) } }, history, env, {deadline});
-    } catch (error) {
-      plan = aiBasicSearch(text, context);
-      if (!plan) throw error;
-      basicFallback = true;
-      console.warn('Assistant using basic search fallback', error?.name);
-      await services.send(chatId, plan.intent === 'cancel'
-        ? 'Школьный ИИ временно недоступен. Покажу твои брони — выбери кнопку для отмены.'
-        : 'Школьный ИИ временно недоступен. Подберу варианты по указанным виду спорта, дню и времени. Выбор нужно подтвердить кнопкой.', extra);
-    }
     stage = 'history';
     history.push({ role: 'user', content: text.slice(0, AI_HISTORY_CONTENT_LIMIT), createdAt: requestedAt },
       { role: 'assistant', content: JSON.stringify(plan).slice(0, AI_HISTORY_CONTENT_LIMIT), createdAt: Date.now() });
@@ -345,7 +334,7 @@ export async function handleAiUpdate(update, env, services) {
       const games = aiCancellationCandidates(plan, context, text);
       if (!games.length) { await services.send(chatId, 'Не нашёл подходящей своей будущей брони. Начавшуюся игру отменить нельзя; в чужой игре можно выйти из состава через приложение.', extra); return true; }
       const explicit = /отмен|аннулир|сними|снять|убери|убрать/iu.test(text);
-      if (games.length === 1 && explicit && !guest && !basicFallback) {
+      if (games.length === 1 && explicit && !guest) {
         const game = games[0], response = await services.cancel(actorId, { bookingId: game.id, revision: game.revision ?? 0 });
         await services.send(chatId, `${response.message}\n${context.venues.find((venue) => venue.id === game.venueId)?.name ?? game.venueId} · ${game.date} · ${aiMinute(game.startMinute)}–${aiMinute(game.endMinute)} (МСК).`, extra);
       } else await aiOffer(env, services, actorId, chatId, games.map((game) => ({ ...game, intent: 'cancel', bookingId: game.id, revision: game.revision ?? 0,
