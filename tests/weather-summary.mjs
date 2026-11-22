@@ -120,3 +120,9 @@ console.log('weather-summary: all assertions passed');
 
 assert.ok(!hazard({code:73, probability:80, precipitation:1, snowfall:.5}).warnings.some(w=>w.id==='rain'), 'Snow probability must not be described as rain');
 assert.equal(hazard({code:7}).status,'partial','Unknown WMO code must not look like a complete forecast');
+
+// The start-hour temperature/WMO code is instantaneous. Its past rain and
+// gust bucket must not leak into the following game interval.
+result=summarizeWeather({status:'ok',hours:[hour(600,{temperature:31,code:95,probability:100,precipitation:20,gust:30}),hour(660,{temperature:20,code:1,probability:0,precipitation:0,gust:5})]},booking(600,660),NOON);
+assert.ok(result.warnings.some(w=>w.id==='heat'));assert.ok(result.warnings.some(w=>w.id==='thunder'));
+assert.equal(result.precipitationProbability,0);assert.equal(result.windGustMax,5);assert.ok(!result.warnings.some(w=>w.id==='rain'));

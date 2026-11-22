@@ -72,28 +72,39 @@ export function summarizeWeather(forecast, booking, now = Date.now()) {
   let hasRain = false;
   let hasRainCode = false;
 
-  for (const hour of selected) {
+  // Temperature, wind and WMO code are instantaneous; also inspect the
+  // hourly sample at the start of the game. Precipitation/gusts still use
+  // only the preceding-hour buckets selected above.
+  const weatherLeadingTime = Math.floor(bookingStart / WEATHER_HOUR_MS) * WEATHER_HOUR_MS;
+  const weatherLeadingHour = forecast.hours.find(hour => hour?.time === weatherLeadingTime);
+  const weatherChecks = selected.map(hour => ({hour, instantOnly:false}));
+  if (weatherLeadingHour && !byTime.has(weatherLeadingTime)) weatherChecks.unshift({hour:weatherLeadingHour, instantOnly:true});
+  for (const {hour, instantOnly} of weatherChecks) {
     const { temperature, probability, precipitation, snowfall, code, wind, gust } = hour;
     if (!weatherNumber(temperature, -100, 100)) partial = true;
     else {
       temperatureMin = temperatureMin === null ? temperature : Math.min(temperatureMin, temperature);
       temperatureMax = temperatureMax === null ? temperature : Math.max(temperatureMax, temperature);
     }
-    if (!weatherNumber(probability, 0, 100)) partial = true;
-    else precipitationProbability = precipitationProbability === null
-      ? probability : Math.max(precipitationProbability, probability);
+    if (!instantOnly) {
+      if (!weatherNumber(probability, 0, 100)) partial = true;
+      else precipitationProbability = precipitationProbability === null
+        ? probability : Math.max(precipitationProbability, probability);
+    }
     if (!weatherValidCodes.has(code)) partial = true;
     if (!weatherNumber(wind, 0, 150)) partial = true;
     else windMax = windMax === null ? wind : Math.max(windMax, wind);
-    if (!weatherNumber(gust, 0, 150)) partial = true;
-    else windGustMax = windGustMax === null ? gust : Math.max(windGustMax, gust);
+    if (!instantOnly) {
+      if (!weatherNumber(gust, 0, 150)) partial = true;
+      else windGustMax = windGustMax === null ? gust : Math.max(windGustMax, gust);
+    }
 
     if (weatherThunderCodes.has(code)) hasThunder = true;
     if (weatherFreezingCodes.has(code)) hasFreezingRain = true;
-    if (weatherSnowCodes.has(code) || weatherNumber(snowfall, 0) && snowfall > 0) hasSnow = true;
+    if (weatherSnowCodes.has(code) || !instantOnly && weatherNumber(snowfall, 0) && snowfall > 0) hasSnow = true;
     if (weatherRainCodes.has(code)) hasRainCode = true;
-    const snowyHour = weatherSnowCodes.has(code) || weatherNumber(snowfall, 0) && snowfall > 0;
-    if (weatherRainCodes.has(code) || !snowyHour && !weatherFreezingCodes.has(code)
+    const snowyHour = weatherSnowCodes.has(code) || !instantOnly && weatherNumber(snowfall, 0) && snowfall > 0;
+    if (weatherRainCodes.has(code) || !instantOnly && !snowyHour && !weatherFreezingCodes.has(code)
       && (weatherNumber(probability, 0, 100) && probability >= 40 || weatherNumber(precipitation, 0) && precipitation >= 0.1)) hasRain = true;
   }
 
