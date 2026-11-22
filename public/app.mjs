@@ -22,7 +22,6 @@ const appDialog = $('dialog');
 const schedule = $('schedule-card');
 let scheduleDrawer = null;
 const sheetBackground = document.querySelectorAll('[data-sheet-background]');
-const mobile = matchMedia('(max-width: 760px)');
 const weekday = new Intl.DateTimeFormat('ru-RU', { weekday: 'long', timeZone: 'UTC' });
 const shortDay = new Intl.DateTimeFormat('ru-RU', { weekday: 'short', timeZone: 'UTC' });
 const longDate = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'long', timeZone: 'UTC' });
@@ -266,7 +265,7 @@ function renderProfile() {
 
 function renderMap() {
   for (const control of document.querySelectorAll('[data-venue]')) {
-    const selected = control.dataset.venue === venue.id;
+    const selected = !schedule.hidden && control.dataset.venue === venue.id;
     control.classList.toggle('is-selected', selected);
     control.setAttribute('aria-pressed', String(selected));
   }
@@ -768,7 +767,7 @@ function message(value) {
 function resetBackButton() {
   if (isDemo) return;
   const back = telegram?.BackButton;
-  if (appDialog.open || (mobile.matches && document.body.classList.contains('schedule-open')) || tab !== 'map') back?.show();
+  if (appDialog.open || document.body.classList.contains('schedule-open') || tab !== 'map') back?.show();
   else back?.hide();
 }
 
@@ -800,19 +799,18 @@ function selectVenue(id, control) {
   const next = venueFor(id);
   if (!next) return;
   venue = next;
+  scheduleDrawer?.reset();
+  scheduleTarget = control;
+  schedule.hidden = false;
+  document.body.classList.add('schedule-open');
+  sheetBackground.forEach((element) => { element.inert = true; });
+  schedule.setAttribute('role', 'dialog');
+  schedule.setAttribute('aria-modal', 'true');
   renderMap();
   revealVenue(id);
-  if (mobile.matches) {
-    scheduleDrawer?.reset();
-    scheduleTarget = control;
-    document.body.classList.add('schedule-open');
-    sheetBackground.forEach((element) => { element.inert = true; });
-    schedule.setAttribute('role', 'dialog');
-    schedule.setAttribute('aria-modal', 'true');
-    document.querySelector('.close-schedule').focus({ preventScroll: true });
-  }
   renderSchedule({ reset: true });
-  if (mobile.matches && !wasOpen) scheduleDrawer?.enter();
+  if (!wasOpen) scheduleDrawer?.enter();
+  document.querySelector('.close-schedule').focus({ preventScroll: true });
   resetBackButton();
 }
 
@@ -912,6 +910,8 @@ function closeSchedule(restore = true) {
   scheduleDrawer?.reset();
   if (!document.body.classList.contains('schedule-open')) return;
   document.body.classList.remove('schedule-open');
+  schedule.hidden = true;
+  renderMap();
   sheetBackground.forEach((element) => { element.inert = false; });
   schedule.removeAttribute('role');
   schedule.removeAttribute('aria-modal');
@@ -1739,10 +1739,6 @@ document.addEventListener('keydown', (event) => {
     first.focus();
   }
 });
-mobile.addEventListener('change', () => {
-  if (!mobile.matches) closeSchedule(false);
-  resetBackButton();
-});
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'visible' || pending) return;
   if (date < today()) date = today();
@@ -1781,9 +1777,8 @@ const gameSearch = mountGameSearch($('game-search'), {
   },
 });
 renderMap();
-revealVenue(venue.id);
 void loadDay(true);
 
 scheduleDrawer = mountScheduleDrawer({sheet:schedule, handle:document.querySelector('.drawer-handle'), dragArea:document.querySelector('.schedule-drag-area'),
   backdrop:document.querySelector('.drawer-backdrop'),
-  isEnabled:() => mobile.matches && document.body.classList.contains('schedule-open'), onClose:closeSchedule});
+  isEnabled:() => document.body.classList.contains('schedule-open'), onClose:closeSchedule});
