@@ -18,19 +18,28 @@ for (const style of ['schematic','satellite']) for (const quadrant of ['nw','ne'
   const name = `letovo-${style}-hd-${quadrant}.jpg`;
   files.push([`/maps/${name}`, {base64:(await readFile(new URL(`public/maps/${name}`, root))).toString('base64'),type:'image/jpeg'}]);
 }
-const domain = await read('public/domain.mjs');
-const weatherDomain = await read('public/weather.mjs');
-const weatherWorker = await read('worker/weather.mjs');
-const api = await read('worker/api.mjs');
-const entry = await read('worker/index.mjs');
-const assistant = await read('worker/assistant.mjs');
-const assistantLlm = await read('worker/assistant-llm.mjs');
-
-// The serving platform accepts a single Worker module. The two local imports
-// point to modules with named exports and disjoint top-level declarations.
-if (!api.startsWith('import ') || !entry.startsWith('import ')) throw new Error('Unexpected Worker imports.');
+// Hosting accepts a single module. Keep dependencies explicit and reject missing
+// modules before removing imports, otherwise source-only tests can pass while
+// deployed handlers refer to undefined functions.
+const modulePaths = ['public/domain.mjs', 'public/weather.mjs', 'worker/weather.mjs', 'worker/api.mjs',
+  'worker/assistant-llm.mjs', 'worker/assistant.mjs', 'worker/inline.mjs', 'worker/index.mjs'];
+const registeredModules = new Set(modulePaths.map(path => new URL(path, root).href));
+const sources = await Promise.all(modulePaths.map(read));
+for (const [index, source] of sources.entries()) {
+  for (const line of source.match(/^import[^\n]*$/gm) ?? []) {
+    if (!/^import\s+\{[\w,\s]+\}\s+from\s+['"][^'"]+['"];?$/.test(line)
+      || /\bas\b/.test(line)) throw new Error(`Unsupported Worker import in ${modulePaths[index]}: ${line}`);
+    const dependency = /\bfrom\s*['"]([^'"]+)['"]/.exec(line)?.[1];
+    if (!dependency || !registeredModules.has(new URL(dependency, new URL(modulePaths[index], root)).href)) {
+      throw new Error(`Unbundled dependency in ${modulePaths[index]}: ${dependency ?? line}`);
+    }
+  }
+  if (/\bimport\s*\(|^export[^\n]*\bfrom\s+['"]/m.test(source)) {
+    throw new Error(`Unsupported dynamic import or re-export in ${modulePaths[index]}`);
+  }
+}
 const stripImports = (source) => source.replace(/^import [^\n]*\n/gm, '');
-const modules = [domain, stripImports(weatherDomain), stripImports(weatherWorker), stripImports(api), assistantLlm, stripImports(assistant), stripImports(entry)];
+const modules = sources.map(stripImports);
 if (modules.some((source) => /^import\s/m.test(source))) throw new Error('The Worker has an unbundled import.');
 await writeFile(new URL('server/index.js', output),
   `${modules.join('\n\n')}\nexport default makeWorker(${JSON.stringify(Object.fromEntries(files))});\n`);

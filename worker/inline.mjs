@@ -54,5 +54,11 @@ export async function handleInlineQuery(inlineQuery, env, telegram = callTelegra
     is_personal: true,
     button: { text: 'Продолжить в личном чате', start_parameter: 'inline' },
   });
-  return result?.ok !== false;
+  if (result?.ok !== true) {
+    console.warn('Inline answer rejected', result?.error_code ?? 'unknown');
+    return false;
+  }
+  // Counts only: query text, sender and chat identifiers stay out of logs.
+  console.info('Inline answer sent', { results: inlineResults(inlineQuery.query).length });
+  return true;
 }
