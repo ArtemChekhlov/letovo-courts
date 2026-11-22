@@ -1,3 +1,4 @@
+import { drawMapDetailTiles } from './map-hd.mjs';
 // Traced in the coordinate system of the campus references supplied by the user.
 // Court centers are shared by their drawings and their interactive markers.
 const width = 1280;
@@ -370,6 +371,7 @@ export async function drawSchematicCampus(canvas) {
     ctx.drawImage(photo, 0, 0, canvas.width, canvas.height);
     canvas.dataset.ready = 'true';
     canvas.dataset.quality = 'generated';
+    if (await drawMapDetailTiles(ctx, 'schematic', canvas.width, canvas.height)) canvas.dataset.quality = 'hd-tiles';
   } catch {
     // The procedural version remains available only as an offline/error fallback.
     drawSchematicFallback(canvas);

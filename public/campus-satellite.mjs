@@ -1,5 +1,6 @@
-// Buildings come from the two original user screenshots. Generated imagery is
-// strictly clipped to the missing forest tile and the tiny location-marker disk.
+import { drawMapDetailTiles } from './map-hd.mjs';
+// Enhanced imagery is a generative restoration of the user-provided photographs.
+// The exact-photo fallback below limits generated repairs to forest and marker gaps.
 export const PHOTO_REGISTRATION = Object.freeze({
   a: 0.12488444417943066, b: -0.000030670650551201995,
   c: 0.000030670650551201995, d: 0.12488444417943066,
@@ -57,6 +58,7 @@ export async function drawSatelliteCampus(canvas) {
     ctx.drawImage(enhanced, 0, 0, canvas.width, canvas.height);
     canvas.dataset.ready = 'true';
     canvas.dataset.quality = 'enhanced';
+    if (await drawMapDetailTiles(ctx, 'satellite', canvas.width, canvas.height)) canvas.dataset.quality = 'hd-tiles';
     return;
   } catch {
     // Keep the original, registered photographs available if the HD asset fails.

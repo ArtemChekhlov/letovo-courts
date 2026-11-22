@@ -9,9 +9,10 @@ const known = new Map([
   ['/index.html', ['index.html', 'text/html']],
   ['/maps/letovo-satellite.jpg', ['maps/letovo-satellite.jpg', 'image/jpeg']],
   ...['letovo-schematic-flat.jpg', 'letovo-satellite-upscaled.jpg', 'letovo-original.png', 'letovo-detail.png', 'letovo-marker-repair.jpg'].map(name => [`/maps/${name}`, [`maps/${name}`, name.endsWith('.png') ? 'image/png' : 'image/jpeg']]),
+  ...['schematic','satellite'].flatMap(style=>['nw','ne','sw','se'].map(q=>[`/maps/letovo-${style}-hd-${q}.jpg`,[`maps/letovo-${style}-hd-${q}.jpg`,'image/jpeg']])),
   ['/brand/letovofit-avatar.png', ['brand/letovofit-avatar.png', 'image/png']],
   ...['style', 'search'].map((name) => [`/${name}.css`, [`${name}.css`, 'text/css']]),
-  ...['app', 'domain', 'demo', 'campus', 'campus-schematic', 'campus-satellite', 'search', 'progress-wheel', 'notifications', 'weather', 'weather-ui', 'map-gestures', 'telegram-gestures', 'schedule-drawer', 'date-time-controls'].map((name) => [`/${name}.mjs`, [`${name}.mjs`, 'text/javascript']]),
+  ...['app', 'domain', 'demo', 'campus', 'campus-schematic', 'campus-satellite', 'search', 'progress-wheel', 'notifications', 'weather', 'weather-ui', 'map-gestures', 'telegram-gestures', 'schedule-drawer', 'date-time-controls', 'map-hd'].map((name) => [`/${name}.mjs`, [`${name}.mjs`, 'text/javascript']]),
 ]);
 
 createServer(async (req, res) => {

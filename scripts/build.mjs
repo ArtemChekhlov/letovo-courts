@@ -14,6 +14,10 @@ files.push(['/maps/letovo-satellite.jpg', { base64: (await readFile(new URL('pub
 for (const name of ['letovo-schematic-flat.jpg', 'letovo-satellite-upscaled.jpg', 'letovo-original.png', 'letovo-detail.png', 'letovo-marker-repair.jpg']) {
   files.push([`/maps/${name}`, { base64: (await readFile(new URL(`public/maps/${name}`, root))).toString('base64'), type: name.endsWith('.png') ? 'image/png' : 'image/jpeg' }]);
 }
+for (const style of ['schematic','satellite']) for (const quadrant of ['nw','ne','sw','se']) {
+  const name = `letovo-${style}-hd-${quadrant}.jpg`;
+  files.push([`/maps/${name}`, {base64:(await readFile(new URL(`public/maps/${name}`, root))).toString('base64'),type:'image/jpeg'}]);
+}
 const domain = await read('public/domain.mjs');
 const weatherDomain = await read('public/weather.mjs');
 const weatherWorker = await read('worker/weather.mjs');
