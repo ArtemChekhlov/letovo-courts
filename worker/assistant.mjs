@@ -198,6 +198,7 @@ export async function handleAiUpdate(update, env, services) {
   if (!message?.from || message.from.is_bot || !Number.isSafeInteger(message.from.id) || message.from.id <= 0
     || !['private', 'group', 'supergroup'].includes(message.chat?.type)) return false;
   const group = message.chat.type !== 'private';
+  const guest = Boolean(message.guest_query_id);
   let text = String(message.text ?? message.caption ?? '').slice(0, 4000);
   if (group && !/^\/(play|book|suggest|suggest_off|help)(?:@LetovoFitBot)?(?:\s|$)/i.test(text)
     && !/@LetovoFitBot\b/i.test(text) && message.reply_to_message?.from?.username?.toLowerCase() !== 'letovofitbot') return false;
@@ -313,7 +314,7 @@ export async function handleAiUpdate(update, env, services) {
       const games = aiCancellationCandidates(plan, context, text);
       if (!games.length) { await services.send(chatId, 'Не нашёл подходящей своей будущей брони. Начавшуюся игру отменить нельзя; в чужой игре можно выйти из состава через приложение.', extra); return true; }
       const explicit = /отмен|аннулир|сними|снять|убери|убрать/iu.test(text);
-      if (games.length === 1 && explicit) {
+      if (games.length === 1 && explicit && !guest) {
         const game = games[0], response = await services.cancel(actorId, { bookingId: game.id, revision: game.revision ?? 0 });
         await services.send(chatId, `${response.message}\n${context.venues.find((venue) => venue.id === game.venueId)?.name ?? game.venueId} · ${game.date} · ${aiMinute(game.startMinute)}–${aiMinute(game.endMinute)} (МСК).`, extra);
       } else await aiOffer(env, services, actorId, chatId, games.map((game) => ({ ...game, intent: 'cancel', bookingId: game.id, revision: game.revision ?? 0,
@@ -329,7 +330,7 @@ export async function handleAiUpdate(update, env, services) {
         await services.send(chatId, 'Укажи, кого пригласить: «Пригласи @username на мою ближайшую игру».', extra); return true;
       }
       const games = context.mine.filter((game) => game.relation === 'mine' && game.visibility === 'open' && (!plan.bookingId || game.id === plan.bookingId));
-      if (games.length === 1) { const response = await services.invite(actorId, { bookingId: games[0].id, username }); await services.send(chatId, response.message, extra); }
+      if (games.length === 1 && !guest) { const response = await services.invite(actorId, { bookingId: games[0].id, username }); await services.send(chatId, response.message, extra); }
       else if (games.length) await aiOffer(env, services, actorId, chatId, games.map((game) => ({ ...game, intent: 'invite', bookingId: game.id, username, venueName: context.venues.find((v) => v.id === game.venueId)?.name })), `В какую игру пригласить @${username}?`, extra);
       else await services.send(chatId, 'Нет подходящей предстоящей открытой игры. Сначала создай её в приложении или попроси меня забронировать.', extra);
       return true;
@@ -337,7 +338,7 @@ export async function handleAiUpdate(update, env, services) {
     stage = 'search';
     const options = await services.search(actorId, plan);
     if (!options.length) { await services.send(chatId, 'На это время подходящих свободных площадок нет. Попробуй другой промежуток, день или вид спорта.', extra); return true; }
-    const exact = plan.intent === 'book' && /заброниру|запиши|резервиру/i.test(text) && !/(?:не|без)\s+(?:брони|запис|резерв)/i.test(text)
+    const exact = !guest && plan.intent === 'book' && /заброниру|запиши|резервиру/i.test(text) && !/(?:не|без)\s+(?:брони|запис|резерв)/i.test(text)
       && /(?:\d{1,2}[:.]\d{2}|\bв\s+\d{1,2}\b)/.test(text) && /(?:\d{1,2}[:.]\d{2}\s*[–—-]|до\s+\d{1,2}|на\s+(?:час|полчаса|\d+\s*(?:мин|час)))/i.test(text)
       && options.length === 1 && options[0].date === plan.date && options[0].startMinute === plan.startMinute;
     if (exact) {
@@ -375,5 +376,7 @@ export async function runAiGroupSuggestions(env, services, now = Date.now()) {
     aiStatement(env, 'DELETE FROM ai_proposals WHERE expires_at<?', now - 86_400_000),
     aiStatement(env, 'DELETE FROM ai_requests WHERE created_at<?', now - 300_000),
     aiStatement(env, 'DELETE FROM ai_history WHERE updated_at<?', now - 86_400_000),
+    aiStatement(env, 'DELETE FROM ai_guest_messages WHERE expires_at<?', now),
+    aiStatement(env, 'DELETE FROM ai_guest_requests WHERE created_at<?', now - 86_400_000),
   ]);
 }

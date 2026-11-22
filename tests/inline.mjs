@@ -43,7 +43,7 @@ assert.equal(calls[0].method, 'answerInlineQuery');
 assert.equal(calls[0].payload.inline_query_id, 'inline-1');
 assert.equal(calls[0].payload.cache_time, 0);
 assert.equal(calls[0].payload.is_personal, true);
-assert.deepEqual(calls[0].payload.button, { text: 'Продолжить в личном чате', start_parameter: 'inline' });
+assert.equal(calls[0].payload.button, undefined, 'Inline search does not push users into a private chat');
 assert.deepEqual(calls[0].payload.results.slice(1).map((result) => result.id), [
   'venue:multi', 'venue:basketball-2', 'venue:basketball-3',
 ]);
@@ -75,7 +75,8 @@ globalThis.fetch = async (url, options) => {
   const method = String(url).split('/').at(-1);
   const body = JSON.parse(options.body);
   webhookCalls.push({ method, body });
-  if (method === 'getMe') return Response.json({ ok: true, result: { id: 100, username: 'LetovoFitBot' } });
+  if (method === 'getMe') return Response.json({ ok: true, result: { id: 100, username: 'LetovoFitBot', supports_guest_queries: true } });
+  if (method === 'setMySettings') return Response.json({ ok: true, result: true });
   if (method === 'getWebhookInfo') return Response.json({ ok: true, result: {
     url: 'https://fixture.invalid/api/telegram', allowed_updates: ['message', 'callback_query'],
   } });
@@ -85,16 +86,17 @@ globalThis.fetch = async (url, options) => {
 const restored = await checkTelegramConnection({ TELEGRAM_BOT_TOKEN: '100:fixture', TELEGRAM_WEBHOOK_SECRET: 'hook-secret' }, 'https://fixture.invalid');
 assert.equal(restored.status, 'webhook_restored');
 const setWebhook = webhookCalls.find((call) => call.method === 'setWebhook');
-assert.deepEqual(setWebhook.body.allowed_updates, ['message', 'callback_query', 'inline_query']);
+assert.deepEqual(setWebhook.body.allowed_updates, ['message', 'callback_query', 'inline_query', 'guest_message']);
+assert.deepEqual(webhookCalls.find(call => call.method === 'setMySettings').body, { supports_guest_queries: true, callback_query_mode: 'auto' });
 
 webhookCalls.length = 0;
 globalThis.fetch = async (url, options) => {
   const method = String(url).split('/').at(-1);
   webhookCalls.push({ method, body: JSON.parse(options.body) });
-  if (method === 'getMe') return Response.json({ ok: true, result: { id: 100, username: 'LetovoFitBot' } });
+  if (method === 'getMe') return Response.json({ ok: true, result: { id: 100, username: 'LetovoFitBot', supports_guest_queries: true } });
   if (method === 'getWebhookInfo') return Response.json({ ok: true, result: {
     url: 'https://fixture.invalid/api/telegram',
-    allowed_updates: ['message', 'callback_query', 'inline_query'],
+    allowed_updates: ['message', 'callback_query', 'inline_query', 'guest_message'],
   } });
   throw new Error(`Unexpected Telegram method: ${method}`);
 };

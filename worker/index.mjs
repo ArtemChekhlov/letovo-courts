@@ -2,6 +2,7 @@ import { handleWeatherRequest } from './weather.mjs';
 import { assistantServices, handleGameCardCallback, callTelegramBotApi, handleApi, respondAttendanceFromBot, reviewJoinFromBot, reviewWaitlistFromBot, runWaitlist, sendBotMessage, sendReminders } from './api.mjs';
 import { handleAiUpdate, runAiGroupSuggestions } from './assistant.mjs';
 import { handleInlineQuery } from './inline.mjs';
+import { handleGuestUpdate, handleGuestCallback } from './guest.mjs';
 
 const types = {
   '.html': 'text/html; charset=utf-8',
@@ -51,6 +52,16 @@ async function telegramWebhook(request, env, ctx) {
   const authorized = sameSecret(request.headers.get('X-Telegram-Bot-Api-Secret-Token'), env.TELEGRAM_WEBHOOK_SECRET);
   if (!authorized) return new Response(null, { status: 403 });
   const update = await request.json().catch(() => null);
+  if (update?.guest_message) {
+    const job = handleGuestUpdate(update, env, assistantServices(env));
+    if (typeof ctx?.waitUntil === 'function') ctx.waitUntil(job);
+    await job;
+    return new Response(null, { status: 204 });
+  }
+  if (update?.callback_query?.inline_message_id && String(update.callback_query.data ?? '').startsWith('ai:')) {
+    await handleGuestCallback(update.callback_query, env, assistantServices(env));
+    return new Response(null, { status: 204 });
+  }
   if (update?.inline_query) {
     await handleInlineQuery(update.inline_query, env).catch((error) => console.warn('Inline query failed', error?.name));
     return new Response(null, { status: 204 });
@@ -79,15 +90,19 @@ export async function checkTelegramConnection(env, origin) {
     if (!hook.ok) return { status: 'webhook_check_failed', code: hook.error_code };
     const url = new URL('/api/telegram', origin).href;
     const allowed = hook.result?.allowed_updates ?? [];
+    if (me.result?.supports_guest_queries !== true || !allowed.includes('guest_message')) {
+      const settings = await callTelegramBotApi(env, 'setMySettings', { supports_guest_queries: true, callback_query_mode: 'auto' });
+      if (!settings.ok) return { status: 'guest_setup_failed', code: settings.error_code };
+    }
     if (hook.result?.url !== url || !allowed.includes('message') || !allowed.includes('callback_query')
-      || !allowed.includes('inline_query') || hook.result?.last_error_message) {
+      || !allowed.includes('inline_query') || !allowed.includes('guest_message') || hook.result?.last_error_message) {
       const result = await callTelegramBotApi(env, 'setWebhook', {
         url, secret_token: env.TELEGRAM_WEBHOOK_SECRET,
-        allowed_updates: ['message', 'callback_query', 'inline_query'], drop_pending_updates: false,
+        allowed_updates: ['message', 'callback_query', 'inline_query', 'guest_message'], drop_pending_updates: false,
       });
-      return { status: result.ok ? 'webhook_restored' : 'webhook_restore_failed', username, code: result.ok ? undefined : result.error_code };
+      return { status: result.ok ? 'webhook_restored' : 'webhook_restore_failed', username, guestMode: 'enabled', code: result.ok ? undefined : result.error_code };
     }
-    return { status: 'connected', username, pending: hook.result?.pending_update_count ?? 0 };
+    return { status: 'connected', username, guestMode: 'enabled', pending: hook.result?.pending_update_count ?? 0 };
   } catch (error) {
     return { status: 'telegram_unreachable', error: error?.name ?? 'Error' };
   }
