@@ -568,3 +568,55 @@ body.schedule-open{overflow:hidden}
 .is-sheet-dragging .schedule-drag-area,.is-sheet-dragging .drawer-handle{cursor:grabbing}
 .schedule-card.is-sheet-settling{transition:transform 220ms cubic-bezier(.22,.75,.25,1);will-change:transform}
 .schedule-open:has(.is-sheet-dragging) .drawer-backdrop{transition:none}
+
+.sports-level-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;width:100%;max-width:640px}
+.sport-level-tile{display:grid;gap:8px;min-width:0;padding:13px 12px 11px;border:1px solid #66815b75;border-radius:14px;background:#263d2e;color:#f0f6e9;text-align:left;font:750 14px/1.2 var(--font);min-height:91px}
+.sport-level-tile:hover{background:#304b37;border-color:#a6ca7d}
+.sport-level-tile-top{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.sport-level-tile-top>.icon{font-size:24px;color:#b6cfaa}
+.skill-chevrons{display:block;color:var(--lime);flex:none}
+.skill-unset{display:grid;place-items:center;width:24px;height:36px;color:#8da687;font-size:22px}
+.skill-picker-dialog{position:fixed;inset:auto 0 0;margin:0 auto;width:min(100%,560px);max-width:100%;max-height:calc(100dvh - var(--safe-top) - 12px);border-radius:22px 22px 0 0}
+.skill-picker-dialog .dialog-content{padding-bottom:calc(20px + var(--safe-bottom))}
+.sport-level-options{display:grid;gap:10px;margin-top:16px}
+.sport-level-option{display:flex;align-items:center;gap:12px;min-width:0;width:100%;padding:15px 13px;border:1px solid #bac9b0;border-radius:14px;background:#e8efdf;color:#304b38;text-align:left}
+.sport-level-option>.skill-chevrons{color:#51783e}
+.sport-level-option>span:not(.sport-level-choice){display:grid;gap:5px;flex:1}
+.sport-level-option strong{font:800 17px/1.2 var(--head)}
+.sport-level-option small{font-size:14px;line-height:1.45;color:#51654c}
+.sport-level-option[aria-pressed=true]{border:2px solid #4a7038;background:#e0edce;padding:14px 12px}
+.sport-level-choice{display:grid;place-items:center;flex:none;width:23px;height:23px;border:1px solid #a5b69b;border-radius:50%;color:#3a602d}
+.sport-level-option[aria-pressed=true] .sport-level-choice{border-color:#577e44;background:#d3e6bd}
+.sport-level-clear{display:block;margin:16px auto 0;min-height:44px;font-size:14px;color:#566e4d}
+@media(max-width:360px){.sports-level-grid{gap:7px}.sport-level-tile{padding:10px 8px;font-size:12px}.sport-level-tile-top>.icon{font-size:22px}}
+
+/* Short decorative feedback; application actions and focus remain immediate. */
+.action,.secondary,.danger,.quiet-button,.dock-button,.notifications-button,.sport-level-tile,.sport-level-option,.date-chip,.team-options button,.notification-mode{transition:background-color 160ms ease,border-color 160ms ease,box-shadow 160ms ease,transform 140ms ease}
+.action:active:not(:disabled),.secondary:active:not(:disabled),.dock-button:active:not(:disabled),.sport-level-tile:active:not(:disabled),.sport-level-option:active:not(:disabled){transform:scale(.98)}
+.notifications-button>.icon{transform-origin:50% 18%}
+@media(hover:hover) and (pointer:fine){
+  .notifications-button:hover>.icon{animation:bell-ring 650ms ease-in-out}
+  .sport-level-tile:hover{transform:translateY(-2px);box-shadow:0 5px 13px #0d1c1728}
+  .secondary:hover:not(:disabled){transform:translateY(-1px)}
+}
+.notifications-button:focus-visible>.icon{animation:bell-ring 650ms ease-in-out}
+.dock-button[aria-current=page]>.icon{animation:dock-icon-in 260ms ease-out}
+.pin.is-selected .pin-icon{animation:pin-select 260ms ease-out}
+.sport-level-option[aria-pressed=true]>.skill-chevrons{animation:level-select 230ms ease-out}
+#dialog[open]::backdrop{animation:backdrop-in 190ms ease-out}
+.streak{position:relative;isolation:isolate}
+.streak>.icon{transform-origin:50% 75%}
+.streak-sparks{position:absolute;inset:0;pointer-events:none;z-index:2}
+.streak-sparks i{position:absolute;left:50%;top:50%;width:4px;height:4px;border-radius:50%;background:#ffd788;box-shadow:0 0 6px #ffc65d;animation:streak-spark 850ms ease-out both;animation-delay:var(--spark-delay)}
+.streak-celebration{position:fixed;z-index:12;top:calc(var(--safe-top) + 86px);left:50%;transform:translateX(-50%);display:flex;align-items:center;gap:12px;max-width:calc(100vw - 28px);width:max-content;padding:14px 19px;border:1px solid #bc884a;border-radius:17px;background:linear-gradient(120deg,#473820,#2d3021);color:#ffe1a4;box-shadow:0 8px 35px #0c180f66;pointer-events:none}
+.streak-celebration>.icon{font-size:34px;font-variation-settings:"FILL" 1;color:#ffbc60}
+.streak-celebration>span:last-child{display:grid;gap:3px}
+.streak-celebration small{font-size:13px;color:#e5c89c}
+.streak-celebration strong{font:800 21px/1.2 var(--head)}
+@keyframes bell-ring{0%,100%{transform:rotate(0)}18%{transform:rotate(-16deg)}36%{transform:rotate(13deg)}52%{transform:rotate(-9deg)}68%{transform:rotate(6deg)}84%{transform:rotate(-3deg)}}
+@keyframes dock-icon-in{0%{transform:translateY(3px) scale(.88)}65%{transform:translateY(-2px) scale(1.05)}100%{transform:translateY(0) scale(1)}}
+@keyframes pin-select{0%{transform:scale(.86)}65%{transform:scale(1.13)}100%{transform:scale(1)}}
+@keyframes level-select{0%{transform:translateY(3px);opacity:.5}100%{transform:translateY(0);opacity:1}}
+@keyframes backdrop-in{from{opacity:0}to{opacity:1}}
+@keyframes streak-spark{0%{transform:translate(0,0) scale(.3);opacity:0}18%{opacity:1}100%{transform:translate(var(--spark-x),var(--spark-y)) scale(.15);opacity:0}}
+@media(prefers-reduced-motion:reduce){.streak-sparks{display:none}.sport-level-tile:hover,.secondary:hover:not(:disabled),.action:active:not(:disabled),.secondary:active:not(:disabled),.dock-button:active:not(:disabled),.sport-level-tile:active:not(:disabled),.sport-level-option:active:not(:disabled){transform:none}}

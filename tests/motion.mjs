@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';
+import {createStreakTracker,playMotion,animateDialog} from '../public/motion.mjs';
+const data=new Map(),increases=[];
+const storage={getItem:key=>data.get(key)??null,setItem:(key,value)=>data.set(key,value)};
+const tracker=createStreakTracker({storage,onIncrease:(...args)=>increases.push(args)});
+tracker.update('42',3);tracker.update('42',3);assert.equal(increases.length,0,'first visit and refresh must not celebrate old progress');
+tracker.update('42',4);tracker.update('42',4);assert.deepEqual(increases,[[4,3]]);
+createStreakTracker({storage,onIncrease:(...args)=>increases.push(args)}).update('42',4);assert.equal(increases.length,1,'reload does not replay the celebration');
+tracker.update('42',0);tracker.update('42',1);assert.deepEqual(increases.at(-1),[1,0]);
+tracker.update('43',8);assert.equal(increases.length,2,'each account has its own baseline');
+tracker.update('42',NaN);tracker.update('42',-1);tracker.update('42',1.5);assert.equal(data.get('letovo-fit-streak-last:42'),'1');
+let offline=0;const privateTracker=createStreakTracker({storage:{getItem(){throw new Error('blocked')},setItem(){throw new Error('blocked')}},onIncrease:()=>offline++});privateTracker.update('42',1);privateTracker.update('42',2);privateTracker.update('42',2);assert.equal(offline,1,'blocked storage still deduplicates in memory');
+const animations=[];const element={animate:(frames,options)=>{const animation={frames,options,cancelled:false,cancel(){this.cancelled=true}};animations.push(animation);return animation;}};
+playMotion(element,'open',[],{});playMotion(element,'open',[],{});assert.equal(animations[0].cancelled,true,'repeat effects replace previous effects');
+globalThis.matchMedia=()=>({matches:true});playMotion(element,'new',[]);assert.equal(animations.length,2,'reduced motion skips WAAPI animations');
+delete globalThis.matchMedia;
+assert.doesNotThrow(()=>animateDialog({},{}));
+console.log('Motion passed: streak growth only, account/reload deduplication, reset, storage failure, cancellation and reduced motion');

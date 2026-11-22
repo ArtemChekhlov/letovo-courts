@@ -1,3 +1,5 @@
+import { animateDialog, playMotion, createStreakTracker, showStreakGrowth, mountMicroInteractions } from './motion.mjs';
+import { SKILL_RANKS, SKILL_TITLES, SPORT_SKILL_HINTS, skillChevrons } from './sport-skills.mjs';
 import { mountTelegramFullscreen } from './telegram-fullscreen.mjs';
 import { mountDateTimeControls, durationPickerMarkup } from './date-time-controls.mjs';
 import { mountScheduleDrawer } from './schedule-drawer.mjs';
@@ -53,6 +55,14 @@ let profileRequestNumber = 0;
 let gameRequestNumber = 0;
 let invitationLoading = false;
 let pendingInvitationId = invitationFromUrl();
+let previousNotificationCount = null, pendingStreakCelebration = null;
+let streakStorage;
+try { streakStorage = window.localStorage; } catch {}
+const streakTracker = createStreakTracker({storage:streakStorage,onIncrease:weeks => {
+  pendingStreakCelebration = weeks;
+  requestAnimationFrame(flushStreakCelebration);
+}});
+
 let botWriteAccess = Boolean(telegram?.initDataUnsafe?.user?.allows_write_to_pm);
 
 telegram?.ready?.();
@@ -257,9 +267,12 @@ function renderProfile() {
   $('profile-team').textContent = [telegramHandle(profile) !== profile.name ? telegramHandle(profile) : '', team?.name ?? 'Летово'].filter(Boolean).join(' · ');
   $('streak-count').textContent = profile.streak;
   $('streak-unit').textContent = plural(profile.streak, ['неделя', 'недели', 'недель']);
+  streakTracker.update(profile.id, profile.streak);
   const count = pendingNotifications(state).length;
   $('notifications-count').hidden = !count;
   $('notifications-count').textContent = count > 99 ? '99+' : String(count);
+  if (previousNotificationCount !== null && count > previousNotificationCount) playMotion($('notifications-count'),'badge',[{transform:'scale(.7)'},{transform:'scale(1.2)'},{transform:'scale(1)'}],{duration:320});
+  previousNotificationCount = count;
   $('notifications-button').setAttribute('aria-label', count ? `Уведомления · ждут ответа: ${count}` : 'Уведомления');
 }
 
@@ -566,13 +579,26 @@ function sportsSkillsPanel() {
   const skills = sportsSkills(state.profile?.sportsSkills);
   return `<section class="panel sports-skills-panel" aria-labelledby="sports-skills-heading">
     <h2 id="sports-skills-heading">Мой уровень в спорте</h2>
-    <p class="hint">Это субъективная оценка для подбора игр. Она не влияет на XP и достижения за сыгранные игры.</p>
-    <div class="sports-skills-grid">${SPORTS.map((sport) => `<label class="sport-skill-field"><span>${icon(sport.icon)}${esc(sport.name)}</span>
-      <select data-action="sport-skill" data-sport="${esc(sport.name)}" aria-label="Уровень: ${esc(sport.name)}">
-        ${SKILL_LEVELS.map((level) => `<option value="${level.id}" ${(skills[sport.name] ?? 'any') === level.id ? 'selected' : ''}>${esc(level.id === 'any' ? 'Не указан' : skillLevelName(level.id, false, sport.name))}</option>`).join('')}
-      </select></label>`).join('')}</div>
-    ${state.profile.showSportsProgress === false ? '<p class="hint">Прогресс скрыт: другие игроки не увидят твои уровни, пока видимость выключена.</p>' : ''}
+    <p class="hint">Нажми на вид спорта, чтобы выбрать свой уровень.</p>
+    <div class="sports-level-grid">${SPORTS.map(sport => {
+      const rank = SKILL_RANKS[skills[sport.name]];
+      return `<button type="button" class="sport-level-tile" data-action="sport-skill-picker" data-sport="${esc(sport.name)}" aria-haspopup="dialog" aria-label="${esc(sport.name)}: ${rank ? `уровень ${rank} из 3` : 'уровень не указан'}">
+        <span class="sport-level-tile-top">${icon(sport.icon)}${skillChevrons(rank)}</span><span>${esc(sport.name)}</span></button>`;
+    }).join('')}<div class="sport-level-empty" aria-hidden="true"></div></div>
+    ${state.profile.showSportsProgress === false ? '<p class="hint">Уровни скрыты от других игроков.</p>' : ''}
   </section>`;
+}
+
+function showSportSkillPicker(sportName) {
+  const sport = SPORTS.find(item => item.name === sportName);
+  if (!sport) return;
+  const selected = sportsSkills(state.profile?.sportsSkills)[sport.name] ?? 'any';
+  openDialog(`${dialogHead(sport.name)}<p class="dialog-p">Какой уровень тебе ближе? Это твоя оценка для подбора компании, она не влияет на XP.</p>
+    <div class="sport-level-options">${Object.entries(SKILL_RANKS).map(([id,rank]) => `<button class="sport-level-option" type="button" data-action="choose-sport-skill" data-sport="${esc(sport.name)}" data-id="${id}" aria-pressed="${selected === id}">
+      ${skillChevrons(rank)}<span><strong>${SKILL_TITLES[id]}</strong><small>${SPORT_SKILL_HINTS[sport.name][rank-1]}</small></span><span class="sport-level-choice" aria-hidden="true">${selected === id ? icon('check') : ''}</span></button>`).join('')}</div>
+    <button class="quiet-button sport-level-clear" type="button" data-action="choose-sport-skill" data-sport="${esc(sport.name)}" data-id="any">Не указывать уровень</button>
+    <p id="dialog-error" class="dialog-error" role="alert" hidden></p>`, {sportSkill:true});
+
 }
 
 function sportsProgressPanel() {
@@ -761,6 +787,7 @@ function message(value) {
   clearTimeout(toastTimer);
   $('toast').textContent = value;
   $('toast').hidden = false;
+  playMotion($('toast'),'toast',[{opacity:0,transform:'translate(-50%,10px)'},{opacity:1,transform:'translate(-50%,0)'}],{duration:180});
   toastTimer = setTimeout(() => { $('toast').hidden = true; }, 3600);
 }
 
@@ -772,6 +799,7 @@ function resetBackButton() {
 }
 
 function setTab(next) {
+  const changed = next !== tab;
   tab = next;
   if (!isDemo) syncTelegramMapGestures(telegram, tab === 'map');
   closeSchedule(false);
@@ -790,6 +818,7 @@ function setTab(next) {
   if (tab === 'settings') renderSettings();
   scheduleGameRefresh();
   window.scrollTo({ top: 0, behavior: 'instant' });
+  if (changed) playMotion($(`view-${tab}`),'view',[{opacity:0,transform:'translateY(8px)'},{opacity:1,transform:'translateY(0)'}],{duration:180});
   queueMapResize();
   resetBackButton();
 }
@@ -920,13 +949,16 @@ function closeSchedule(restore = true) {
 }
 
 function openDialog(markup, details = null) {
+  const alreadyOpen = appDialog.open;
   dialogState = details;
   appDialog.classList.toggle('achievements-dialog', Boolean(details?.achievements));
   appDialog.classList.toggle('sports-dialog', Boolean(details?.sportsProgress));
+  appDialog.classList.toggle('skill-picker-dialog', Boolean(details?.sportSkill));
   $('dialog-content').innerHTML = markup;
   mountDateTimeControls($('dialog-content'));
   appDialog.scrollTop = 0;
   if (!appDialog.open) appDialog.showModal();
+  animateDialog(appDialog,$('dialog-content'),{sheet:Boolean(details?.sportSkill),alreadyOpen});
   syncTelegramSubmit();
   resetBackButton();
 }
@@ -1610,6 +1642,15 @@ document.addEventListener('click', (event) => {
     case 'reject-friend': void act('reviewFriend', { userId: id, accept: action === 'accept-friend' }, action === 'accept-friend' ? 'Друг добавлен' : 'Запрос отклонён'); break;
     case 'remove-friend': void act('removeFriend', { userId: id }); break;
     case 'played': void act('played', { bookingId: id }, 'Игра отмечена'); break;
+    case 'sport-skill-picker': showSportSkillPicker(button.dataset.sport); break;
+    case 'choose-sport-skill': {
+      const sport = button.dataset.sport;
+      if (!SPORTS.some(item => item.name === sport) || !['any',...Object.keys(SKILL_RANKS)].includes(id)) break;
+      const skills = sportsSkills(state.profile?.sportsSkills);
+      if (id === 'any') delete skills[sport]; else skills[sport] = id;
+      void act('settings', {sportsSkills:skills}, 'Уровень сохранён');
+      break;
+    }
     case 'team': void act('settings', { team: id }); break;
     case 'edit-profile': showProfileForm(); break;
     case 'allow-waitlist-bot':
@@ -1693,12 +1734,7 @@ document.addEventListener('submit', (event) => {
 
 document.addEventListener('change', (event) => {
   if (event.target.id === 'schedule-calendar') { if (isDateKey(event.target.value)) chooseDate(event.target.value); return; }
-  const select = event.target.closest?.('select[data-action="sport-skill"]');
-  if (!select) return;
-  const skills = sportsSkills(state.profile?.sportsSkills);
-  if (select.value === 'any') delete skills[select.dataset.sport];
-  else skills[select.dataset.sport] = select.value;
-  void act('settings', { sportsSkills: skills }, 'Уровень сохранён');
+
 });
 
 document.addEventListener('input', (event) => {
@@ -1723,6 +1759,7 @@ appDialog.addEventListener('close', () => {
     schedule.querySelector('.close-schedule').focus({ preventScroll: true });
   }
   resetBackButton();
+  flushStreakCelebration();
 });
 document.addEventListener('keydown', (event) => {
   if (appDialog.open || !document.body.classList.contains('schedule-open')) return;
@@ -1782,3 +1819,12 @@ void loadDay(true);
 scheduleDrawer = mountScheduleDrawer({sheet:schedule, handle:document.querySelector('.drawer-handle'), dragArea:document.querySelector('.schedule-drag-area'),
   backdrop:document.querySelector('.drawer-backdrop'),
   isEnabled:() => document.body.classList.contains('schedule-open'), onClose:closeSchedule});
+
+function flushStreakCelebration() {
+  if (pendingStreakCelebration === null || appDialog.open) return;
+  const weeks = pendingStreakCelebration;
+  pendingStreakCelebration = null;
+  showStreakGrowth({badge:$('streak'),countNode:$('streak-count'),banner:$('streak-celebration'),valueNode:$('streak-celebration-value'),
+    text:`${weeks} ${plural(weeks,['неделя','недели','недель'])} подряд`});
+}
+mountMicroInteractions(document);
