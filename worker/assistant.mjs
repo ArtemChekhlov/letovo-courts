@@ -220,7 +220,7 @@ export async function handleAiUpdate(update, env, services) {
     } };
   }
   let stage = 'dispatch';
-  const deadline = Date.now() + (guest ? 15_000 : 65_000);
+  const deadline = Date.now() + (guest ? 30_000 : 65_000);
   const extra = { ...(message.message_thread_id ? { message_thread_id: message.message_thread_id } : {}) };
   try {
     if (group && await aiGroupCommand(message, text, env, services)) return true;
