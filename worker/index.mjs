@@ -1,3 +1,4 @@
+import { handleWeatherRequest } from './weather.mjs';
 import { assistantServices, handleGameCardCallback, callTelegramBotApi, handleApi, respondAttendanceFromBot, reviewJoinFromBot, reviewWaitlistFromBot, runWaitlist, sendBotMessage, sendReminders } from './api.mjs';
 import { handleAiUpdate, runAiGroupSuggestions } from './assistant.mjs';
 
@@ -117,6 +118,7 @@ export function makeWorker(assets) {
   return {
     fetch(request, env, ctx) {
       const { pathname } = new URL(request.url);
+      if (pathname === '/api/weather') return handleWeatherRequest(request);
       if (pathname === '/api/telegram') return telegramWebhook(request, env, ctx);
       if (pathname === '/api/reminders') return runReminders(request, env);
       if (pathname.startsWith('/api/')) return handleApi(request, env, ctx);

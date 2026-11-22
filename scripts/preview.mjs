@@ -1,3 +1,4 @@
+import { handleWeatherRequest } from '../worker/weather.mjs';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 
@@ -10,11 +11,15 @@ const known = new Map([
   ...['letovo-schematic-flat.jpg', 'letovo-satellite-upscaled.jpg', 'letovo-original.png', 'letovo-detail.png', 'letovo-marker-repair.jpg'].map(name => [`/maps/${name}`, [`maps/${name}`, name.endsWith('.png') ? 'image/png' : 'image/jpeg']]),
   ['/brand/letovofit-avatar.png', ['brand/letovofit-avatar.png', 'image/png']],
   ...['style', 'search'].map((name) => [`/${name}.css`, [`${name}.css`, 'text/css']]),
-  ...['app', 'domain', 'demo', 'campus', 'campus-schematic', 'campus-satellite', 'search', 'progress-wheel', 'notifications', 'map-gestures', 'telegram-gestures'].map((name) => [`/${name}.mjs`, [`${name}.mjs`, 'text/javascript']]),
+  ...['app', 'domain', 'demo', 'campus', 'campus-schematic', 'campus-satellite', 'search', 'progress-wheel', 'notifications', 'weather', 'weather-ui', 'map-gestures', 'telegram-gestures'].map((name) => [`/${name}.mjs`, [`${name}.mjs`, 'text/javascript']]),
 ]);
 
 createServer(async (req, res) => {
   const path = new URL(req.url, 'http://127.0.0.1').pathname;
+  if (path === '/api/weather') {
+    const reply = await handleWeatherRequest(new Request(`http://127.0.0.1:${port}/api/weather`,{method:req.method}));
+    res.writeHead(reply.status,Object.fromEntries(reply.headers));res.end(Buffer.from(await reply.arrayBuffer()));return;
+  }
   const entry = known.get(path);
   if (!entry) { res.writeHead(404).end(); return; }
   try {

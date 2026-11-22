@@ -483,3 +483,9 @@ dialog::backdrop{background:#0c180fc2}
 .map-view-switch button:focus-visible{outline:2px solid white;outline-offset:2px}
 #campus-schematic{position:absolute;inset:0;display:block;width:100%;height:100%;pointer-events:none}
 .map-card[data-map-style="schematic"] .main-building{color:#304b39;text-shadow:0 1px 3px #f7fff3,0 -1px 3px #f7fff3}
+
+.booking-weather{padding:13px 14px;border:1px solid #bdcdb3;border-radius:12px;background:#e9efe2;color:#304b37;margin:12px 0;font-size:14px;line-height:1.5}
+.booking-weather strong{display:block;font-size:15px}.booking-weather p{margin:5px 0}.booking-weather ul{margin:7px 0;padding-left:20px}
+.booking-weather small{display:block;margin-top:7px;color:#53644e;font-size:12px}.booking-weather a{color:#315c43;text-decoration:underline;text-underline-offset:2px}
+.booking-weather[data-status="warning"]{background:#fff0d3;border-color:#d5ac61;color:#69471b}.booking-weather[data-status="warning"] small{color:#735a36}
+.booking-weather[data-status="unavailable"],.booking-weather[data-status="invalid"]{background:#edf0e7;color:#5a6955}

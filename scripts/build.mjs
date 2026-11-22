@@ -15,6 +15,8 @@ for (const name of ['letovo-schematic-flat.jpg', 'letovo-satellite-upscaled.jpg'
   files.push([`/maps/${name}`, { base64: (await readFile(new URL(`public/maps/${name}`, root))).toString('base64'), type: name.endsWith('.png') ? 'image/png' : 'image/jpeg' }]);
 }
 const domain = await read('public/domain.mjs');
+const weatherDomain = await read('public/weather.mjs');
+const weatherWorker = await read('worker/weather.mjs');
 const api = await read('worker/api.mjs');
 const entry = await read('worker/index.mjs');
 const assistant = await read('worker/assistant.mjs');
@@ -24,7 +26,7 @@ const assistantLlm = await read('worker/assistant-llm.mjs');
 // point to modules with named exports and disjoint top-level declarations.
 if (!api.startsWith('import ') || !entry.startsWith('import ')) throw new Error('Unexpected Worker imports.');
 const stripImports = (source) => source.replace(/^import [^\n]*\n/gm, '');
-const modules = [domain, stripImports(api), assistantLlm, stripImports(assistant), stripImports(entry)];
+const modules = [domain, stripImports(weatherDomain), stripImports(weatherWorker), stripImports(api), assistantLlm, stripImports(assistant), stripImports(entry)];
 if (modules.some((source) => /^import\s/m.test(source))) throw new Error('The Worker has an unbundled import.');
 await writeFile(new URL('server/index.js', output),
   `${modules.join('\n\n')}\nexport default makeWorker(${JSON.stringify(Object.fromEntries(files))});\n`);

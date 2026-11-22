@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import {normalizeSchoolForecast} from '../worker/weather.mjs';
+const now=Date.now(),hour=Math.floor(now/3600000)*3600000;
+const payload={hourly_units:{time:'unixtime',wind_speed_10m:'m/s',wind_gusts_10m:'m/s'},hourly:{time:[hour/1000,(hour+3600000)/1000],temperature_2m:[null,2],precipitation_probability:[null,70],precipitation:[null,1],snowfall:[null,0],weather_code:[null,61],wind_speed_10m:[null,3],wind_gusts_10m:[null,7]}};
+const parsed=normalizeSchoolForecast(payload,now);assert.equal(parsed.hours[0].probability,null);assert.equal(parsed.hours[0].temperature,null);assert.equal(parsed.hours[1].time,hour+3600000);
+assert.throws(()=>normalizeSchoolForecast({...payload,hourly_units:{...payload.hourly_units,wind_speed_10m:'km/h'}},now));
+let calls=0;globalThis.fetch=async(url)=>{calls++;const u=new URL(url);assert.equal(u.hostname,'api.open-meteo.com');assert.equal(u.searchParams.get('latitude'),'55.5576');assert.equal(u.searchParams.get('longitude'),'37.4226');assert.equal(u.searchParams.get('wind_speed_unit'),'ms');assert.equal(u.searchParams.get('forecast_days'),'16');return Response.json(payload)};
+const {loadSchoolForecast,handleWeatherRequest}=await import('../worker/weather.mjs?cache-test');
+await Promise.all([loadSchoolForecast(),loadSchoolForecast()]);assert.equal(calls,1,'Concurrent fetches deduplicated');await loadSchoolForecast();assert.equal(calls,1,'Memory cache');
+let r=await handleWeatherRequest(new Request('https://example.test/api/weather?latitude=0&longitude=0'));assert.equal(r.status,200);assert.equal((await r.json()).source,'Open-Meteo');assert.equal(calls,1,'User cannot request other coordinates');
+r=await handleWeatherRequest(new Request('https://example.test/api/weather',{method:'POST'}));assert.equal(r.status,405);
+globalThis.fetch=async()=>{calls++;throw new Error('Provider offline')};const failed=await import('../worker/weather.mjs?failure-test');
+assert.equal((await failed.loadSchoolForecast()).status,'unavailable');const before=calls;assert.equal((await failed.loadSchoolForecast()).status,'unavailable');assert.equal(calls,before,'Failures use cooldown');
+console.log('Weather fetch passed: fixed campus coordinates, units/nulls, in-flight/cache, failure cooldown, methods and provider outage');

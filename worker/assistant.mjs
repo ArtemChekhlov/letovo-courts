@@ -1,3 +1,5 @@
+import { loadSchoolForecast } from './weather.mjs';
+import { summarizeWeather } from '../public/weather.mjs';
 import { aiPlan, aiTranscribe } from './assistant-llm.mjs';
 
 const aiAppLink = 'https://t.me/LetovoFitBot?startapp';
@@ -89,7 +91,23 @@ async function aiOffer(env, services, actorId, chatId, options, title, extra = {
   });
   buttons.push([aiAppButton]);
   const management = options.some((option) => ['reschedule', 'repeat', 'leave'].includes(option.intent));
-  await services.send(chatId, title + (options.every((option) => option.intent === 'cancel')
+  let weatherNote = '';
+  if (env.WEATHER_ENABLED === '1') {
+    const relevant = rows.map(row => row.option).filter(option => !option.intent || ['book','reschedule','repeat'].includes(option.intent));
+    if (relevant.length) {
+      const forecast = await loadSchoolForecast();
+      if (forecast.status !== 'ok') weatherNote = '\n\nПрогноз погоды пока недоступен. Можно выбрать игру и проверить погоду позже.';
+      else {
+        const intervals = [...new Map(relevant.map(option => [`${option.date}:${option.startMinute}:${option.endMinute}`,option])).values()];
+        const lines = intervals.slice(0,6).map(option => {
+          const weather = summarizeWeather(forecast,option);
+          return `${option.date.slice(8,10)}.${option.date.slice(5,7)} ${aiMinute(option.startMinute)}–${aiMinute(option.endMinute)} — ${weather.summary}`;
+        });
+        weatherNote = '\n\nПогода на время игры (Open-Meteo):\n' + lines.join('\n') + '\nПрогноз может измениться.';
+      }
+    }
+  }
+  await services.send(chatId, title + weatherNote + (options.every((option) => option.intent === 'cancel')
     ? '\nВремя — московское. Кнопки действуют 15 минут. Перед отменой проверю, что бронь не изменилась.'
     : management
       ? '\nВремя — московское. Кнопки действуют 15 минут. Перед действием проверю исходную бронь и её версию.'

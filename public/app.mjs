@@ -1,3 +1,4 @@
+import { mountBookingWeather } from './weather-ui.mjs';
 import { drawSatelliteCampus } from './campus-satellite.mjs';
 import { drawSchematicCampus } from './campus-schematic.mjs';
 import { MAP_CENTER, MAP_WORLD_SCALE, SATELLITE_HEIGHT, SATELLITE_WIDTH, pins } from './campus.mjs';
@@ -954,6 +955,7 @@ function canCreateBooking() {
   return false;
 }
 
+let bookingWeatherController;
 function showBookingEditor(draft, free) {
   const { venueId, date, visibility, maxParticipants, startMinute, endMinute } = draft;
   const audience = draft.audience === 'friends' ? 'friends' : 'all';
@@ -974,6 +976,7 @@ function showBookingEditor(draft, free) {
         <label>Конец<input name="end" type="time" required step="60" value="${minuteText(endMinute)}" aria-describedby="free-time"></label>
       </div>
       <p id="free-time" class="dialog-p">${free ? `Площадка свободна с ${minuteText(free.startMinute)} до ${minuteText(free.endMinute)} по Москве.` : 'Время по Москве. Проверим, свободна ли площадка, при подтверждении.'}</p>
+      <aside class="booking-weather" data-booking-weather role="status" aria-live="polite"></aside>
       <div class="duration-presets" role="group" aria-label="Длительность игры">${[30,60,90,...(venueId === 'stadium' ? [120] : [])].map((minutes) => `<button type="button" class="secondary" data-action="set-duration" data-minutes="${minutes}">${minutes} мин</button>`).join('')}</div>
       <label class="capacity-field"><span>Максимум участников</span><input name="maxParticipants" type="number" inputmode="numeric" min="1" max="100" step="1" value="${maxParticipants}" required aria-describedby="capacity-hint"></label>
       <p id="capacity-hint" class="dialog-p">С учётом организатора.</p>
@@ -1003,6 +1006,7 @@ function showBookingEditor(draft, free) {
       <button type="submit" class="action booking-submit">${icon('check')} Забронировать</button>
     </form>`,
   { venueId, date, visibility, repeat, sourceBookingId: repeat ? draft.id : undefined, bookingForm: true });
+  bookingWeatherController = mountBookingWeather($('booking-time-form'), {date});
   refreshBookingSummary();
 }
 
@@ -1025,8 +1029,10 @@ function showRescheduleForm(id) {
       <label class="booking-date-field">Новая дата<input name="date" type="date" required min="${today()}" max="${moveDate(today(),14)}" value="${game.date}"></label>
       <div class="time-fields"><label>Начало<input name="start" type="time" step="60" value="${minuteText(game.startMinute)}" required></label><label>Конец<input name="end" type="time" step="60" value="${minuteText(game.endMinute)}" required></label></div>
       <p class="dialog-p">Время по Москве. До ${bookingDurationLimit(game.venueId)} минут.</p>
+      <aside class="booking-weather" data-booking-weather role="status" aria-live="polite"></aside>
       <p id="dialog-error" class="dialog-error" role="alert" hidden></p><button type="submit" class="action booking-submit">Перенести игру</button>
     </form>`, { bookingForm: true, rescheduleId: id, revision: game.revision ?? 0 });
+  bookingWeatherController = mountBookingWeather($('reschedule-time-form'), {date:game.date});
 }
 
 function watchListMarkup() {
@@ -1487,7 +1493,7 @@ document.addEventListener('click', (event) => {
       const duration = Number(button.dataset.minutes);
       if (form && Number.isInteger(start) && Number.isInteger(duration)) {
         if (start + duration > CLOSE_MINUTE) showDialogError('Этот промежуток заканчивается после 21:00.');
-        else form.elements.end.value = minuteText(start + duration);
+        else { form.elements.end.value = minuteText(start + duration); void bookingWeatherController?.refresh(); }
       }
       break;
     }
