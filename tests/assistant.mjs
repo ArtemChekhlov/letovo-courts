@@ -60,6 +60,11 @@ const worker=makeWorker({});
 let sequence=1;
 async function update(payload){return worker.fetch(new Request('https://fixture.invalid/api/telegram',{method:'POST',headers:{'content-type':'application/json','X-Telegram-Bot-Api-Secret-Token':env.TELEGRAM_WEBHOOK_SECRET},body:JSON.stringify({update_id:sequence++,...payload})}),env,{});}
 const message=(text,chatId=42,from=42)=>({message_id:100+sequence,from:{id:from},chat:{id:chatId,type:chatId<0?'supergroup':'private'},text});
+await update({message:message('/start')});
+const welcome=messages.filter(m=>m.method==='sendMessage').at(-1).body;
+assert.ok(welcome.text.length<250,'welcome should stay short and scannable');
+assert.ok(welcome.reply_markup.inline_keyboard[0][0].url.includes('LetovoFitBot?startapp'));
+assert.equal(modelCalls,0,'opening the bot does not require an LLM request');
 let response=await update({message:message('Найди теннис завтра с 10:00 до 12:00 на час')});assert.equal(response.status,204);assert.equal(modelCalls,1);
 let sent=messages.find(m=>m.method==='sendMessage'&&m.body.reply_markup?.inline_keyboard?.[0]?.[0]?.callback_data?.startsWith('ai:'));
 assert.ok(sent);assert.ok(sent.body.text.includes('Погода на время игры'));assert.ok(sent.body.text.includes('Возможен дождь'),'Warn before booking confirmation');let callback=sent.body.reply_markup.inline_keyboard[0][0].callback_data;
