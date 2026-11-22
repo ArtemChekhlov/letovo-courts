@@ -1,6 +1,7 @@
 import { loadSchoolForecast } from './weather.mjs';
 import { summarizeWeather } from '../public/weather.mjs';
-import { AI_HISTORY_MESSAGES, AI_HISTORY_TTL_MS, AI_HISTORY_CONTENT_LIMIT, aiPlan, aiTranscribe } from './assistant-llm.mjs';
+import { AI_HISTORY_MESSAGES, AI_HISTORY_TTL_MS, AI_HISTORY_CONTENT_LIMIT, aiBasicSearch, aiPlan, aiTranscribe } from './assistant-llm.mjs';
+import { sharedHistoryScope, historyAuthor, beginSharedHistory, loadSharedHistory, finishSharedHistory } from './assistant-history.mjs';
 
 const aiAppLink = 'https://t.me/LetovoFitBot?startapp';
 const aiStatement = (env, sql, ...values) => env.DB.prepare(sql).bind(...values);
@@ -207,13 +208,25 @@ export async function handleAiUpdate(update, env, services) {
     if (!claim) return true;
   }
   const actorId = String(message.from.id), chatId = message.chat.id;
+  const sharedScope = sharedHistoryScope(message);
+  let sharedTurnId = null;
+  const sharedReplies = [];
+  if (sharedScope) {
+    const originalSend = services.send;
+    services = { ...services, send: async (destination, reply, options) => {
+      const result = await originalSend(destination, reply, options);
+      sharedReplies.push(String(reply));
+      return result;
+    } };
+  }
   let stage = 'dispatch';
-  const deadline = Date.now() + 65_000;
+  const deadline = Date.now() + (guest ? 15_000 : 65_000);
   const extra = { ...(message.message_thread_id ? { message_thread_id: message.message_thread_id } : {}) };
   try {
     if (group && await aiGroupCommand(message, text, env, services)) return true;
-    if (/^\/(start|help)(?:@\w+)?(?:\s|$)/i.test(text)) {
-      const help = /^\/help(?:@\w+)?(?:\s|$)/i.test(text);
+    const quickHelp = /^(?:что ты (?:можешь|умеешь)|помощь|help)[?!.\s]*$/iu.test(text.replace(/@LetovoFitBot\b/ig, '').trim());
+    if (/^\/(start|help)(?:@\w+)?(?:\s|$)/i.test(text) || quickHelp) {
+      const help = quickHelp || /^\/help(?:@\w+)?(?:\s|$)/i.test(text);
       const reply = help
         ? 'Можно писать текстом или отправлять голосовые.\n\nБронь: «Теннис завтра в 17:00 на час».\nПеренос: «Перенеси ближайшую игру на завтра в 18:00».\nОтмена: «Отмени мою бронь на теннис».\nПовтор: «Повтори последнюю игру в субботу».\nМои игры: «Мои игры».\n\nЧтобы пригласить друга, укажи @username. В группе обращайся через @LetovoFitBot или /play. Администратор может включить предложения: /suggest 18:00.'
         : 'Привет! Помогу забронировать площадку в Летово.\n\nНапиши или отправь голосовое:\n«Теннис завтра в 17:00 на час».\n\nКарта и твои игры — по кнопке ниже. Подробности — /help.';
@@ -231,18 +244,34 @@ export async function handleAiUpdate(update, env, services) {
     if (!text) { await services.send(chatId, 'На какой площадке и когда хочешь поиграть? Например: «Теннис завтра после 17:00 на час».', extra); return true; }
     stage = 'snapshot';
     const context = await services.snapshot(actorId);
-    const saved = await aiStatement(env, 'SELECT messages,updated_at FROM ai_history WHERE actor_id=? AND chat_id=?', actorId, String(chatId)).first();
     let history = [];
-    if (saved?.updated_at >= Date.now() - AI_HISTORY_TTL_MS) { try { history = JSON.parse(saved.messages).slice(-AI_HISTORY_MESSAGES); } catch { /* Start fresh. */ } }
+    if (sharedScope) {
+      sharedTurnId = await beginSharedHistory(env, sharedScope, message.from, text, Date.now());
+      history = await loadSharedHistory(env, sharedScope, sharedTurnId);
+    } else {
+      const saved = await aiStatement(env, 'SELECT messages,updated_at FROM ai_history WHERE actor_id=? AND chat_id=?', actorId, String(chatId)).first();
+      if (saved?.updated_at >= Date.now() - AI_HISTORY_TTL_MS) { try { history = JSON.parse(saved.messages).slice(-AI_HISTORY_MESSAGES); } catch { /* Start fresh. */ } }
+    }
     stage = 'model';
     const requestedAt = Date.now();
-    const plan = /^(?:мои (?:игры|брони)|покажи (?:мои )?(?:игры|брони))[.!?]*$/iu.test(text.trim())
-      ? {intent:'list',reply:'Твои игры.'}
-      : await aiPlan(text, { ...context, currentTime: aiClock(Date.now()) }, history, env, {deadline});
+    let plan, basicFallback = false;
+    if (/^(?:мои (?:игры|брони)|покажи (?:мои )?(?:игры|брони))[.!?]*$/iu.test(text.trim())) plan = {intent:'list',reply:'Твои игры.'};
+    else try {
+      plan = await aiPlan(text, { ...context, currentTime: aiClock(Date.now()),
+        currentActor: { id: actorId, name: historyAuthor(message.from) } }, history, env, {deadline});
+    } catch (error) {
+      plan = aiBasicSearch(text, context);
+      if (!plan) throw error;
+      basicFallback = true;
+      console.warn('Assistant using basic search fallback', error?.name);
+      await services.send(chatId, plan.intent === 'cancel'
+        ? 'Школьный ИИ временно недоступен. Покажу твои брони — выбери кнопку для отмены.'
+        : 'Школьный ИИ временно недоступен. Подберу варианты по указанным виду спорта, дню и времени. Выбор нужно подтвердить кнопкой.', extra);
+    }
     stage = 'history';
     history.push({ role: 'user', content: text.slice(0, AI_HISTORY_CONTENT_LIMIT), createdAt: requestedAt },
       { role: 'assistant', content: JSON.stringify(plan).slice(0, AI_HISTORY_CONTENT_LIMIT), createdAt: Date.now() });
-    await aiStatement(env, `INSERT INTO ai_history(actor_id,chat_id,messages,updated_at) VALUES(?,?,?,?)
+    if (!sharedScope) await aiStatement(env, `INSERT INTO ai_history(actor_id,chat_id,messages,updated_at) VALUES(?,?,?,?)
       ON CONFLICT(actor_id,chat_id) DO UPDATE SET messages=excluded.messages,updated_at=excluded.updated_at`, actorId, String(chatId), JSON.stringify(history.slice(-AI_HISTORY_MESSAGES)), Date.now()).run();
     if ((plan.intent === 'chat' || plan.intent === 'search') && /(?:мои|моих|мою)\s+(?:игр|брон)|покажи\s+(?:мои\s+)?(?:игры|брони|бронь)|список\s+(?:моих\s+)?(?:игр|броней)/iu.test(text)) plan.intent = 'list';
     if (plan.intent === 'list') {
@@ -316,7 +345,7 @@ export async function handleAiUpdate(update, env, services) {
       const games = aiCancellationCandidates(plan, context, text);
       if (!games.length) { await services.send(chatId, 'Не нашёл подходящей своей будущей брони. Начавшуюся игру отменить нельзя; в чужой игре можно выйти из состава через приложение.', extra); return true; }
       const explicit = /отмен|аннулир|сними|снять|убери|убрать/iu.test(text);
-      if (games.length === 1 && explicit && !guest) {
+      if (games.length === 1 && explicit && !guest && !basicFallback) {
         const game = games[0], response = await services.cancel(actorId, { bookingId: game.id, revision: game.revision ?? 0 });
         await services.send(chatId, `${response.message}\n${context.venues.find((venue) => venue.id === game.venueId)?.name ?? game.venueId} · ${game.date} · ${aiMinute(game.startMinute)}–${aiMinute(game.endMinute)} (МСК).`, extra);
       } else await aiOffer(env, services, actorId, chatId, games.map((game) => ({ ...game, intent: 'cancel', bookingId: game.id, revision: game.revision ?? 0,
@@ -357,7 +386,12 @@ export async function handleAiUpdate(update, env, services) {
     if (Number.isSafeInteger(update.update_id)) {
       await aiStatement(env, 'UPDATE ai_updates SET failure_stage=?,failure_code=? WHERE id=?', stage, failureCode, update.update_id).run().catch(() => {});
     }
-    await services.send(chatId, error?.status ? error.message : 'Не удалось обработать запрос. Попробуй ещё раз или открой приложение.', extra);
+    await services.send(chatId, error?.status ? error.message : stage === 'model'
+      ? 'Школьный ИИ сейчас не ответил вовремя. Ничего не изменил. Повтори запрос чуть позже или выбери время в приложении.'
+      : 'Не удалось обработать запрос. Попробуй ещё раз или открой приложение.', extra);
+  } finally {
+    if (sharedTurnId != null) await finishSharedHistory(env, sharedTurnId, sharedReplies, Date.now())
+      .catch(error => console.warn('Shared history save failed', error?.name));
   }
   return true;
 }
@@ -380,5 +414,7 @@ export async function runAiGroupSuggestions(env, services, now = Date.now()) {
     aiStatement(env, 'DELETE FROM ai_history WHERE updated_at<?', now - AI_HISTORY_TTL_MS),
     aiStatement(env, 'DELETE FROM ai_guest_messages WHERE expires_at<?', now),
     aiStatement(env, 'DELETE FROM ai_guest_requests WHERE created_at<?', now - 86_400_000),
+    aiStatement(env, `DELETE FROM ai_chat_history WHERE scope NOT IN (
+      SELECT scope FROM ai_chat_history WHERE updated_at>=?)`, now - AI_HISTORY_TTL_MS),
   ]);
 }

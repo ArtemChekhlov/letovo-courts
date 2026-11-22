@@ -28,7 +28,7 @@ globalThis.fetch = async (url, options) => {
   return Response.json({ choices: [{ message: { content: JSON.stringify({ intent: 'chat', reply: 'Понял.' }) }, finish_reason: 'stop' }] });
 };
 const services = { send: async () => ({ ok: true }), snapshot: async () => ({ currentDate: today(now), venues: VENUES, mine: [] }),
-  telegram: async method => { assert.equal(method, 'answerGuestQuery'); return { ok: true, result: { inline_message_id: `history-guest-${sequence}` } }; } };
+  telegram: async method => { assert.ok(['answerGuestQuery','editMessageText'].includes(method)); return { ok: true, result: { inline_message_id: `history-guest-${sequence}` } }; } };
 async function ask(text, actor = 42, chatId = 42) {
   now += 6 * 60_000; // Above the request-rate window, while retaining dialogue.
   return handleAiUpdate({ update_id: sequence++, message: { from: { id: actor },
@@ -50,12 +50,24 @@ try {
   await ask('@LetovoFitBot group-42-marker', 42, -99);
   assert.ok(!payloadText().includes('remember-marker'), 'Same user in another chat starts separately');
   await ask('@LetovoFitBot group-43-marker', 43, -99);
-  assert.ok(!payloadText().includes('group-42-marker'), 'Users in the same group have separate histories');
+  assert.ok(payloadText().includes('group-42-marker'), 'Users in the same group now share history');
+  assert.match(payloadText(), /id=42/);
+  assert.equal(JSON.parse(lastPayload.messages[1].content.replace(/^Context: /, '')).currentActor.id, '43');
 
   await handleGuestUpdate({ update_id: sequence++, guest_message: { guest_query_id: 'history-query-1',
     from: { id: 42 }, chat: { id: 42, type: 'private' }, text: 'guest-history-marker' } }, env, services);
   assert.ok(!payloadText().includes('remember-marker'), 'Coincident guest and bot PM IDs stay isolated');
-  assert.ok(row('42', 'guest:private:42:0'));
+  assert.ok(sqlite.prepare('SELECT id FROM ai_chat_history WHERE scope=?').get('guest:private:42:42:0'));
+  await handleGuestUpdate({ update_id: sequence++, guest_message: { guest_query_id: 'history-query-pair-1',
+    from: { id: 42, first_name: 'Первый' }, chat: { id: 43, type: 'private' }, text: 'pair-shared-marker' } }, env, services);
+  await handleGuestUpdate({ update_id: sequence++, guest_message: { guest_query_id: 'history-query-pair-2',
+    from: { id: 43, first_name: 'Второй' }, chat: { id: 42, type: 'private' }, text: 'А на час?' } }, env, services);
+  assert.match(payloadText(), /pair-shared-marker/, 'A->B and B->A guest queries share the same conversation');
+  assert.match(payloadText(), /Первый/);
+  assert.equal(JSON.parse(lastPayload.messages[1].content.replace(/^Context: /, '')).currentActor.id, '43');
+  await handleGuestUpdate({ update_id: sequence++, guest_message: { guest_query_id: 'history-query-other-pair',
+    from: { id: 44 }, chat: { id: 42, type: 'private' }, text: 'third-person-chat' } }, env, services);
+  assert.ok(!payloadText().includes('pair-shared-marker'), 'A third person calling in another private chat cannot inherit the pair history');
 
   // Seed a long previous message to ensure the planner no longer cuts it at 800.
   const extended = JSON.parse(row().messages);
@@ -84,4 +96,4 @@ try {
   globalThis.fetch = originalFetch;
   sqlite.close();
 }
-console.log('Assistant history passed: 20 exchanges reach model, timestamps, long messages, 24-hour sliding retention/expiry, cleanup and user/chat/guest isolation');
+console.log('Assistant history passed: 20 exchanges, dated 24-hour retention, shared group/pair history, author identity, current actor and cross-chat/PM isolation');

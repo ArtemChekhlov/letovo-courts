@@ -14,6 +14,20 @@ export async function handleGuestUpdate(update, env, services) {
   const claimed = await guestStatement(env, `INSERT INTO ai_guest_requests(query_id,created_at)
     VALUES(?,?) ON CONFLICT DO NOTHING RETURNING query_id`, message.guest_query_id, Date.now()).first();
   if (!claimed) return true;
+  // Guest queries only allow one initial reply. Acknowledge before the external
+  // planner call, then edit that reply so an API stall never looks like silence.
+  const started = await services.telegram('answerGuestQuery', {
+    guest_query_id: message.guest_query_id,
+    result: { type: 'article', id: crypto.randomUUID(), title: 'Letovo.Fit',
+      input_message_content: { message_text: 'Обрабатываю запрос…', disable_web_page_preview: true } },
+  });
+  const inlineId = started.result?.inline_message_id;
+  if (!started.ok || typeof inlineId !== 'string' || !inlineId) {
+    console.warn('Guest answer rejected', started.error_code ?? 'missing_message_id');
+    return true;
+  }
+  await guestStatement(env, `INSERT INTO ai_guest_messages(inline_message_id,actor_id,scope,expires_at)
+    VALUES(?,?,?,?) ON CONFLICT(inline_message_id) DO NOTHING`, inlineId, actorId, scope, Date.now() + 15 * 60_000).run();
   const replies = [];
   const guestServices = {
     ...services,
@@ -38,23 +52,14 @@ export async function handleGuestUpdate(update, env, services) {
   } }, env, guestServices);
   if (!replies.length) return true; // duplicate update, already handled
   const keyboard = replies.flatMap(reply => reply.options.reply_markup?.inline_keyboard ?? []).slice(0, 20);
-  const result = await services.telegram('answerGuestQuery', {
-    guest_query_id: message.guest_query_id,
-    result: {
-      type: 'article', id: crypto.randomUUID(), title: 'Letovo.Fit',
-      input_message_content: { message_text: replies.map(reply => reply.text).join('\n\n').slice(0, 4000),
-        disable_web_page_preview: true },
-      ...(keyboard.length ? { reply_markup: { inline_keyboard: keyboard } } : {}),
-    },
+  const result = await services.telegram('editMessageText', {
+    inline_message_id: inlineId,
+    text: replies.map(reply => reply.text).join('\n\n').slice(0, 4000),
+    reply_markup: { inline_keyboard: keyboard },
   });
   if (!result?.ok) {
     console.warn('Guest answer rejected', result?.error_code ?? 'unknown');
     return true;
-  }
-  const inlineId = result.result?.inline_message_id;
-  if (typeof inlineId === 'string' && inlineId) {
-    await guestStatement(env, `INSERT INTO ai_guest_messages(inline_message_id,actor_id,scope,expires_at)
-      VALUES(?,?,?,?) ON CONFLICT(inline_message_id) DO NOTHING`, inlineId, actorId, scope, Date.now() + 15 * 60_000).run();
   }
   console.info('Guest answer sent');
   return true;
