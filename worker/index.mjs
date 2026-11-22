@@ -1,6 +1,7 @@
 import { handleWeatherRequest } from './weather.mjs';
 import { assistantServices, handleGameCardCallback, callTelegramBotApi, handleApi, respondAttendanceFromBot, reviewJoinFromBot, reviewWaitlistFromBot, runWaitlist, sendBotMessage, sendReminders } from './api.mjs';
 import { handleAiUpdate, runAiGroupSuggestions } from './assistant.mjs';
+import { handleInlineQuery } from './inline.mjs';
 
 const types = {
   '.html': 'text/html; charset=utf-8',
@@ -50,6 +51,10 @@ async function telegramWebhook(request, env, ctx) {
   const authorized = sameSecret(request.headers.get('X-Telegram-Bot-Api-Secret-Token'), env.TELEGRAM_WEBHOOK_SECRET);
   if (!authorized) return new Response(null, { status: 403 });
   const update = await request.json().catch(() => null);
+  if (update?.inline_query) {
+    await handleInlineQuery(update.inline_query, env).catch((error) => console.warn('Inline query failed', error?.name));
+    return new Response(null, { status: 204 });
+  }
   if (update?.callback_query && String(update.callback_query.data ?? '').startsWith('gc:')) {
     await handleGameCardCallback(update.callback_query,env);
     return new Response(null,{status:204});
@@ -74,10 +79,11 @@ export async function checkTelegramConnection(env, origin) {
     if (!hook.ok) return { status: 'webhook_check_failed', code: hook.error_code };
     const url = new URL('/api/telegram', origin).href;
     const allowed = hook.result?.allowed_updates ?? [];
-    if (hook.result?.url !== url || !allowed.includes('message') || !allowed.includes('callback_query') || hook.result?.last_error_message) {
+    if (hook.result?.url !== url || !allowed.includes('message') || !allowed.includes('callback_query')
+      || !allowed.includes('inline_query') || hook.result?.last_error_message) {
       const result = await callTelegramBotApi(env, 'setWebhook', {
         url, secret_token: env.TELEGRAM_WEBHOOK_SECRET,
-        allowed_updates: ['message', 'callback_query'], drop_pending_updates: false,
+        allowed_updates: ['message', 'callback_query', 'inline_query'], drop_pending_updates: false,
       });
       return { status: result.ok ? 'webhook_restored' : 'webhook_restore_failed', username, code: result.ok ? undefined : result.error_code };
     }
