@@ -1,6 +1,6 @@
 import { loadSchoolForecast } from './weather.mjs';
 import { summarizeWeather } from '../public/weather.mjs';
-import { aiPlan, aiTranscribe } from './assistant-llm.mjs';
+import { AI_HISTORY_MESSAGES, AI_HISTORY_TTL_MS, AI_HISTORY_CONTENT_LIMIT, aiPlan, aiTranscribe } from './assistant-llm.mjs';
 
 const aiAppLink = 'https://t.me/LetovoFitBot?startapp';
 const aiStatement = (env, sql, ...values) => env.DB.prepare(sql).bind(...values);
@@ -233,15 +233,17 @@ export async function handleAiUpdate(update, env, services) {
     const context = await services.snapshot(actorId);
     const saved = await aiStatement(env, 'SELECT messages,updated_at FROM ai_history WHERE actor_id=? AND chat_id=?', actorId, String(chatId)).first();
     let history = [];
-    if (saved?.updated_at > Date.now() - 30 * 60_000) { try { history = JSON.parse(saved.messages).slice(-6); } catch { /* Start fresh. */ } }
+    if (saved?.updated_at >= Date.now() - AI_HISTORY_TTL_MS) { try { history = JSON.parse(saved.messages).slice(-AI_HISTORY_MESSAGES); } catch { /* Start fresh. */ } }
     stage = 'model';
+    const requestedAt = Date.now();
     const plan = /^(?:мои (?:игры|брони)|покажи (?:мои )?(?:игры|брони))[.!?]*$/iu.test(text.trim())
       ? {intent:'list',reply:'Твои игры.'}
       : await aiPlan(text, { ...context, currentTime: aiClock(Date.now()) }, history, env, {deadline});
     stage = 'history';
-    history.push({ role: 'user', content: text }, { role: 'assistant', content: JSON.stringify(plan).slice(0, 2000) });
+    history.push({ role: 'user', content: text.slice(0, AI_HISTORY_CONTENT_LIMIT), createdAt: requestedAt },
+      { role: 'assistant', content: JSON.stringify(plan).slice(0, AI_HISTORY_CONTENT_LIMIT), createdAt: Date.now() });
     await aiStatement(env, `INSERT INTO ai_history(actor_id,chat_id,messages,updated_at) VALUES(?,?,?,?)
-      ON CONFLICT(actor_id,chat_id) DO UPDATE SET messages=excluded.messages,updated_at=excluded.updated_at`, actorId, String(chatId), JSON.stringify(history.slice(-6)), Date.now()).run();
+      ON CONFLICT(actor_id,chat_id) DO UPDATE SET messages=excluded.messages,updated_at=excluded.updated_at`, actorId, String(chatId), JSON.stringify(history.slice(-AI_HISTORY_MESSAGES)), Date.now()).run();
     if ((plan.intent === 'chat' || plan.intent === 'search') && /(?:мои|моих|мою)\s+(?:игр|брон)|покажи\s+(?:мои\s+)?(?:игры|брони|бронь)|список\s+(?:моих\s+)?(?:игр|броней)/iu.test(text)) plan.intent = 'list';
     if (plan.intent === 'list') {
       const games = (context.mine ?? []).filter(game => game?.id).sort((a,b) => a.date.localeCompare(b.date) || a.startMinute-b.startMinute).slice(0,6);
@@ -375,7 +377,7 @@ export async function runAiGroupSuggestions(env, services, now = Date.now()) {
     aiStatement(env, 'DELETE FROM ai_updates WHERE created_at<?', now - 7 * 86_400_000),
     aiStatement(env, 'DELETE FROM ai_proposals WHERE expires_at<?', now - 86_400_000),
     aiStatement(env, 'DELETE FROM ai_requests WHERE created_at<?', now - 300_000),
-    aiStatement(env, 'DELETE FROM ai_history WHERE updated_at<?', now - 86_400_000),
+    aiStatement(env, 'DELETE FROM ai_history WHERE updated_at<?', now - AI_HISTORY_TTL_MS),
     aiStatement(env, 'DELETE FROM ai_guest_messages WHERE expires_at<?', now),
     aiStatement(env, 'DELETE FROM ai_guest_requests WHERE created_at<?', now - 86_400_000),
   ]);
