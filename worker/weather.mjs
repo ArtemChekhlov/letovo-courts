@@ -45,12 +45,13 @@ export async function loadSchoolForecast() {
         hourly:'temperature_2m,precipitation_probability,precipitation,snowfall,weather_code,wind_speed_10m,wind_gusts_10m',
         forecast_days:16,timezone:'Europe/Moscow',timeformat:'unixtime',wind_speed_unit:'ms'})) url.searchParams.set(key,String(value));
       const response = await fetch(url,{signal:AbortSignal.timeout(6000)});
-      if (!response.ok) throw new Error('Weather provider unavailable');
+      if (!response.ok) throw new Error(`Weather provider HTTP ${response.status}`);
       const data = normalizeSchoolForecast(await response.json(),Date.now());
       weatherMemory=data;weatherFailureAt=0;
       try { await cache?.put(weatherCacheKey,Response.json(data,{headers:{'Cache-Control':`public, max-age=${weatherTTL/1000}`}})); } catch {}
       return data;
-    } catch {
+    } catch (error) {
+      console.warn('Weather forecast unavailable:',error?.name,error?.message);
       weatherFailureAt=Date.now();return weatherUnavailable();
     }
   })().finally(()=>{weatherPending=null});
