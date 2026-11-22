@@ -725,6 +725,7 @@ function renderAll(options) {
   if (tab === 'profile') renderProfilePage();
   if (tab === 'settings') renderSettings();
   scheduleGameRefresh();
+  queueMapResize();
 }
 
 function scheduleGameRefresh() {
@@ -784,6 +785,7 @@ function setTab(next) {
   if (tab === 'settings') renderSettings();
   scheduleGameRefresh();
   window.scrollTo({ top: 0, behavior: 'instant' });
+  queueMapResize();
   resetBackButton();
 }
 
@@ -840,8 +842,7 @@ function revealVenue(id) {
 function setMapWidth(width) {
   const map = $('map-pan');
   const viewport = $('map-viewport');
-  map.style.setProperty('--map-width', `${width}px`);
-  viewport.style.maxHeight = `${width / MAP_WORLD_SCALE * 672 / 1280}px`;
+  map.style.setProperty('--map-width', `${Math.max(width, minimumMapWidth())}px`);
   map.classList.toggle('is-overview', width / MAP_WORLD_SCALE < 720);
   viewport.classList.toggle('is-overview', width / MAP_WORLD_SCALE <= viewport.clientWidth + 1);
 }
@@ -851,7 +852,7 @@ function zoomMap(change, anchor = null) {
   const viewport = $('map-viewport');
   const oldWidth = map.offsetWidth;
   const oldHeight = map.offsetHeight;
-  const width = clampMapWidth(change === 0 ? viewport.clientWidth * MAP_WORLD_SCALE : oldWidth + change, viewport.clientWidth * MAP_WORLD_SCALE, 1600 * MAP_WORLD_SCALE);
+  const width = clampMapWidth(change === 0 ? minimumMapWidth() : oldWidth + change, minimumMapWidth(), 1600 * MAP_WORLD_SCALE);
   const frame = zoomAround({
     oldWidth,
     oldHeight,
@@ -865,15 +866,36 @@ function zoomMap(change, anchor = null) {
   viewport.scrollTo({ left: change === 0 ? width * MAP_CENTER.x - viewport.clientWidth / 2 : frame.left, top: change === 0 ? width * SATELLITE_HEIGHT / SATELLITE_WIDTH * MAP_CENTER.y - viewport.clientHeight / 2 : frame.top, behavior: 'instant' });
 }
 
+function minimumMapWidth() {
+  const viewport = $('map-viewport');
+  return Math.max(viewport.clientWidth * MAP_WORLD_SCALE, viewport.clientHeight * SATELLITE_WIDTH / SATELLITE_HEIGHT);
+}
+
+let mapResizeFrame = 0, mapFrameSize = null;
+function queueMapResize() {
+  cancelAnimationFrame(mapResizeFrame);
+  mapResizeFrame = requestAnimationFrame(resizeMap);
+}
+
 function resizeMap() {
+  if ($('view-map').hidden) return;
   const map = $('map-pan');
   const viewport = $('map-viewport');
-  // Keep the whole-campus view fitted after rotating a phone or resizing a window.
-  if (viewport.classList.contains('is-overview')) {
-    zoomMap(0);
-    return;
+  const dock = document.querySelector('.dock-wrap');
+  const previous = mapFrameSize ?? {width:viewport.clientWidth,height:viewport.clientHeight};
+  const oldWidth = map.offsetWidth, oldLeft = viewport.scrollLeft, oldTop = viewport.scrollTop;
+  const screenBottom = Math.min(window.innerHeight, window.visualViewport?.height ?? window.innerHeight);
+  const bottom = Math.min(screenBottom, dock.getBoundingClientRect().top);
+  const top = viewport.getBoundingClientRect().top + window.scrollY;
+  const height = Math.max(240, Math.floor(bottom - top - 12));
+  viewport.style.setProperty('--map-frame-height', `${height}px`);
+  if (map.offsetWidth < minimumMapWidth()) setMapWidth(minimumMapWidth());
+  const scale = map.offsetWidth / oldWidth;
+  if (previous.width !== viewport.clientWidth || previous.height !== viewport.clientHeight || scale !== 1) {
+    viewport.scrollTo({left:(oldLeft+previous.width/2)*scale-viewport.clientWidth/2,
+      top:(oldTop+previous.height/2)*scale-viewport.clientHeight/2,behavior:'instant'});
   }
-  viewport.style.maxHeight = `${map.offsetWidth / MAP_WORLD_SCALE * 672 / 1280}px`;
+  mapFrameSize = {width:viewport.clientWidth,height:viewport.clientHeight};
   map.classList.toggle('is-overview', map.offsetWidth / MAP_WORLD_SCALE < 720);
 }
 
@@ -1726,8 +1748,13 @@ setMapStyle(savedMapStyle, false);
 const mapViewport = $('map-viewport');
 setMapWidth(Math.max(mapViewport.clientWidth, 860) * MAP_WORLD_SCALE);
 mapViewport.scrollTo({ left: $('map-pan').offsetWidth * MAP_CENTER.x - mapViewport.clientWidth / 2, top: $('map-pan').offsetHeight * MAP_CENTER.y - mapViewport.clientHeight / 2, behavior: 'instant' });
-mountMapGestures(mapViewport, { map: $('map-pan'), setWidth: setMapWidth, minWidthScale: MAP_WORLD_SCALE, maxWidth: 1600 * MAP_WORLD_SCALE });
-new ResizeObserver(resizeMap).observe(mapViewport);
+mountMapGestures(mapViewport, { map: $('map-pan'), setWidth: setMapWidth, minWidthScale: MAP_WORLD_SCALE, getMinWidth: minimumMapWidth, maxWidth: 1600 * MAP_WORLD_SCALE });
+const mapSizeObserver = new ResizeObserver(queueMapResize);
+for (const element of [mapViewport, document.querySelector('.top-bar'), $('next-game'), $('game-search'), document.querySelector('.dock-wrap')]) mapSizeObserver.observe(element);
+window.addEventListener('resize', queueMapResize);
+window.visualViewport?.addEventListener('resize', queueMapResize);
+telegram?.onEvent?.('viewportChanged', queueMapResize);
+queueMapResize();
 const gameSearch = mountGameSearch($('game-search'), {
   getSnapshot: () => ({ date, stateDate, state, hasError: !$('error-bar').hidden }),
   chooseDate: (next) => next === date && !$('error-bar').hidden ? void loadDay(true) : chooseDate(next),

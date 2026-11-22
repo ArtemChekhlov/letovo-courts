@@ -59,8 +59,8 @@ h1 span{color:var(--lime)}
 .layout{display:grid;grid-template-columns:minmax(0,2.27fr) minmax(348px,1fr);gap:18px;align-items:stretch}
 .map-column{min-width:0;display:flex;flex-direction:column;gap:10px}
 .map-card{position:relative;isolation:isolate;border-radius:20px;overflow:hidden;border:1px solid #c9ea9c3b;background:#dce9cc;min-width:0}
-.map-viewport{width:100%;height:clamp(320px,32vw,470px);overflow:auto;overscroll-behavior:contain;cursor:grab;scrollbar-width:thin;scrollbar-color:#91ad84 #dce9cc;touch-action:none}
-.map-viewport.is-overview{height:auto;aspect-ratio:1280/672}
+.map-viewport{width:100%;height:var(--map-frame-height,clamp(320px,32vw,470px));overflow:auto;overscroll-behavior:contain;cursor:grab;scrollbar-width:thin;scrollbar-color:#91ad84 #dce9cc;touch-action:none}
+.map-viewport.is-overview{height:var(--map-frame-height,clamp(320px,32vw,470px));aspect-ratio:auto}
 .map-viewport:focus-visible{outline-offset:-3px;outline-color:#285c39}
 .map-viewport.is-dragging{cursor:grabbing;user-select:none}
 .map-pan{position:relative;width:max(180.556%,var(--map-width,1553px));aspect-ratio:832/588;flex:none}
@@ -328,7 +328,7 @@ dialog::backdrop{background:#0c180fc2}
   .map-card{border-radius:16px}
   .map-toolbar{padding:4px 6px}
   .map-kicker{font-size:11px;max-width:75px;line-height:1.25}
-  .map-viewport{height:330px}
+  .map-viewport{height:var(--map-frame-height,330px)}
   .dock-wrap{padding-bottom:calc(8px + var(--safe-bottom))}
   .dock{width:min(100%,480px);justify-content:space-between;padding:4px;gap:3px}.dock-button{flex:1;min-width:0;justify-content:center;flex-direction:column;gap:3px;padding:5px 3px;font-size:10px;min-height:48px}
   .schedule-card{position:fixed;display:none;z-index:7;left:0;right:0;bottom:0;max-height:86vh;max-height:min(86dvh,calc(100dvh - var(--safe-top) - 8px));border-radius:21px 21px 0 0;padding:8px calc(14px + var(--safe-right)) calc(11px + var(--safe-bottom)) calc(14px + var(--safe-left));box-shadow:0 -10px 55px #0e1e13a0;overflow-y:auto;overscroll-behavior:contain}
