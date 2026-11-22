@@ -21,8 +21,8 @@ for (const style of ['schematic','satellite']) for (const quadrant of ['nw','ne'
 // Hosting accepts a single module. Keep dependencies explicit and reject missing
 // modules before removing imports, otherwise source-only tests can pass while
 // deployed handlers refer to undefined functions.
-const modulePaths = ['public/domain.mjs', 'public/weather.mjs', 'worker/weather.mjs', 'worker/api.mjs',
-  'worker/assistant-llm.mjs', 'worker/assistant-history.mjs', 'worker/assistant.mjs', 'worker/inline.mjs', 'worker/guest.mjs', 'worker/index.mjs'];
+const modulePaths = ['public/domain.mjs', 'public/weather.mjs', 'worker/weather.mjs', 'worker/bot-audit.mjs', 'worker/api.mjs',
+  'worker/assistant-llm.mjs', 'worker/assistant-history.mjs', 'worker/reply-stream.mjs', 'worker/assistant.mjs', 'worker/inline.mjs', 'worker/guest.mjs', 'worker/index.mjs'];
 const registeredModules = new Set(modulePaths.map(path => new URL(path, root).href));
 const sources = await Promise.all(modulePaths.map(read));
 for (const [index, source] of sources.entries()) {

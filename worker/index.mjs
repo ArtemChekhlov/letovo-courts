@@ -3,6 +3,8 @@ import { assistantServices, handleGameCardCallback, callTelegramBotApi, handleAp
 import { handleAiUpdate, runAiGroupSuggestions } from './assistant.mjs';
 import { handleInlineQuery } from './inline.mjs';
 import { handleGuestUpdate, handleGuestCallback } from './guest.mjs';
+import { beginBotAudit, recordBotAudit, finishBotAudit } from './bot-audit.mjs';
+import { withPrivateReplyStream } from './reply-stream.mjs';
 
 const types = {
   '.html': 'text/html; charset=utf-8',
@@ -32,6 +34,7 @@ async function telegramBookingCallback(callback, env, ctx) {
   if (kind !== 'rsvp' && revisionText !== undefined) return new Response(null, { status: 204 });
   const result = await review(env, String(sender), requestId, decision === 'a' || decision === 'y', ctx,
     revisionText === undefined ? undefined : Number(revisionText));
+  await recordBotAudit(env,'action_result',{kind,decision,ok:result.ok,text:result.text});
   const responses = [callTelegramBotApi(env, 'answerCallbackQuery', {
     callback_query_id: callback.id,
     text: result.text,
@@ -52,6 +55,20 @@ async function telegramWebhook(request, env, ctx) {
   const authorized = sameSecret(request.headers.get('X-Telegram-Bot-Api-Secret-Token'), env.TELEGRAM_WEBHOOK_SECRET);
   if (!authorized) return new Response(null, { status: 403 });
   const update = await request.json().catch(() => null);
+  const audit = await beginBotAudit(env,update);
+  if(audit) env={...env,BOT_AUDIT:audit};
+  let httpStatus=500;
+  try {
+    const response=await telegramDispatch(update,env,ctx);
+    httpStatus=response.status;
+    return response;
+  } catch(error) {
+    await recordBotAudit(env,'failure',{stage:'webhook',error:error?.name});
+    throw error;
+  } finally {await finishBotAudit(env,httpStatus);}
+}
+
+async function telegramDispatch(update,env,ctx) {
   if (update?.guest_message) {
     const job = handleGuestUpdate(update, env, assistantServices(env));
     if (typeof ctx?.waitUntil === 'function') ctx.waitUntil(job);
@@ -73,7 +90,9 @@ async function telegramWebhook(request, env, ctx) {
   if (update?.callback_query && !String(update.callback_query.data ?? '').startsWith('ai:')) return telegramBookingCallback(update.callback_query, env, ctx);
   // Keep the request alive while the planner works: waitUntil is capped at 30s.
   // update_id is claimed before planning, so Telegram retries cannot repeat an action.
-  const job = handleAiUpdate(update, env, assistantServices(env)).catch((error) => console.warn('Assistant update failed', error?.name));
+  const services=withPrivateReplyStream(assistantServices(env),update?.message);
+  const job = handleAiUpdate(update, env, services).catch((error) => console.warn('Assistant update failed', error?.name))
+    .finally(()=>services.closeStream?.());
   if (typeof ctx?.waitUntil === 'function') ctx.waitUntil(job);
   await job;
   return new Response(null, { status: 204 });

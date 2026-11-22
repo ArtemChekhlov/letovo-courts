@@ -1,4 +1,6 @@
 import { handleAiUpdate } from './assistant.mjs';
+import { recordBotAudit } from './bot-audit.mjs';
+import { createReplyStream } from './reply-stream.mjs';
 
 const guestStatement = (env, sql, ...values) => env.DB.prepare(sql).bind(...values);
 
@@ -13,7 +15,7 @@ export async function handleGuestUpdate(update, env, services) {
   const scope = `guest:${message.chat.type}:${message.chat.id}:${message.message_thread_id ?? 0}`;
   const claimed = await guestStatement(env, `INSERT INTO ai_guest_requests(query_id,created_at)
     VALUES(?,?) ON CONFLICT DO NOTHING RETURNING query_id`, message.guest_query_id, Date.now()).first();
-  if (!claimed) return true;
+  if (!claimed) {await recordBotAudit(env,'duplicate',{stage:'guest_query'});return true;}
   // Guest queries only allow one initial reply. Acknowledge before the external
   // planner call, then edit that reply so an API stall never looks like silence.
   const started = await services.telegram('answerGuestQuery', {
@@ -29,9 +31,11 @@ export async function handleGuestUpdate(update, env, services) {
   await guestStatement(env, `INSERT INTO ai_guest_messages(inline_message_id,actor_id,scope,expires_at)
     VALUES(?,?,?,?) ON CONFLICT(inline_message_id) DO NOTHING`, inlineId, actorId, scope, Date.now() + 15 * 60_000).run();
   const replies = [];
+  const stream=createReplyStream({telegram:services.telegram,previewTelegram:services.preview,inlineMessageId:inlineId});
   const guestServices = {
     ...services,
     card: undefined,
+    progress:text=>stream.progress(text),
     snapshot: async (...args) => ({ ...await services.snapshot(...args),
       replyContext: String(message.reply_to_message?.text ?? message.reply_to_message?.caption ?? '').slice(0, 2000) }),
     send: async (chatId, text, options = {}) => {
@@ -52,11 +56,7 @@ export async function handleGuestUpdate(update, env, services) {
   } }, env, guestServices);
   if (!replies.length) return true; // duplicate update, already handled
   const keyboard = replies.flatMap(reply => reply.options.reply_markup?.inline_keyboard ?? []).slice(0, 20);
-  const result = await services.telegram('editMessageText', {
-    inline_message_id: inlineId,
-    text: replies.map(reply => reply.text).join('\n\n').slice(0, 4000),
-    reply_markup: { inline_keyboard: keyboard },
-  });
+  const result = await stream.finish(replies.map(reply=>reply.text).join('\n\n'),{reply_markup:{inline_keyboard:keyboard}});
   if (!result?.ok) {
     console.warn('Guest answer rejected', result?.error_code ?? 'unknown');
     return true;

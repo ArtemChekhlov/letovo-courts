@@ -41,7 +41,7 @@ let failModel = false;
 globalThis.fetch = async (url, options) => {
   const body = JSON.parse(options.body);
   if (url === 'https://llm.letovo.site/api/chat/completions') {
-    assert.equal(calls.at(-1).method, 'answerGuestQuery', 'Acknowledge before waiting for the school API');
+    assert.ok(calls.some(call=>call.method==='answerGuestQuery'), 'Acknowledge before waiting for the school API');
     if (failModel) throw new Error('School API unavailable');
     modelCalls++;
     assert.equal(body.model, 'deepseek-v4-flash');
@@ -62,7 +62,7 @@ async function update(data, id = sequence++) {
 const guest = (queryId, text, chatId = 42) => ({ guest_query_id: queryId, from: { id: 42 },
   chat: { id: chatId, type: 'private' }, message_id: sequence, text });
 const answers = () => calls.filter(call => call.method === 'answerGuestQuery').map(call => {
-  const edit = calls.find(edit => edit.method === 'editMessageText' && edit.body.inline_message_id === call.inlineId);
+  const edit = calls.filter(edit => edit.method === 'editMessageText' && edit.body.inline_message_id === call.inlineId).at(-1);
   return edit ? { ...call, body: { ...call.body, result: { ...call.body.result,
     input_message_content: { message_text: edit.body.text }, reply_markup: edit.body.reply_markup } } } : call;
 });

@@ -1,4 +1,5 @@
 import { ACHIEVEMENTS, BOOKING_EXTENSION_MINUTES, CLOSE_MINUTE, MAX_VENUE_WATCHES, MINUTE_MS, OPEN_MINUTE, TEAMS, VENUES, GAME_FORMATS, SKILL_LEVELS, skillLevelName, sportsSkills, achievementStats, pairStreak, bookingDurationLimit, bookingPreferences, findWatchWindow, isDateKey, moveDate, sportsProgress, timeAt, today, weekStart, weeklyStreak } from "../public/domain.mjs";
+import { auditBotServices, recordBotDelivery } from './bot-audit.mjs';
 
 const encoder = new TextEncoder();
 const telegramPublicKey = "e7bf03a2fa4602af4580703d88dda5bb59f32ed8b02a56c187fe7d34caed242d";
@@ -871,6 +872,7 @@ export async function handleApi(request, env, ctx) {
 export async function callTelegramBotApi(env, method, input) {
   const token = String(env.TELEGRAM_BOT_TOKEN ?? "").trim();
   if (!/^\d+:[a-z0-9_-]+$/i.test(token)) throw new Error("Telegram bot token is missing or invalid");
+  try {
   const response = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -878,7 +880,13 @@ export async function callTelegramBotApi(env, method, input) {
     signal: AbortSignal.timeout(10_000),
   });
   const payload = await response.json();
-  return { ...payload, ok: response.ok && payload.ok === true, error_code: payload.error_code ?? response.status };
+  const result={ ...payload, ok: response.ok && payload.ok === true, error_code: payload.error_code ?? response.status };
+  await recordBotDelivery(env,method,input,result);
+  return result;
+  } catch(error) {
+    await recordBotDelivery(env,method,input,null,error);
+    throw error;
+  }
 }
 
 export function sendBotMessage(env, chatId, message, options = {}) {
@@ -1584,7 +1592,8 @@ export function assistantServices(env) {
     if (conflict) throw new RequestError(409, conflict);
     throw error;
   }};
-  return {snapshot,search,availability,book:guard(book),cancel:guard(cancel),invite,reschedule:guard(reschedule),repeat:guard(repeat),leave:guard(leave),
+  return auditBotServices(env,{snapshot,search,availability,book:guard(book),cancel:guard(cancel),invite,reschedule:guard(reschedule),repeat:guard(repeat),leave:guard(leave),
     card:(userId,chatId,bookingId,extra)=>sendGameCard(env,userId,chatId,bookingId,extra),
-    send:(chatId,text,options)=>sendBotMessage(env,chatId,text,options),telegram:(method,payload)=>callTelegramBotApi(env,method,payload)};
+    preview:(method,payload)=>callTelegramBotApi({...env,BOT_AUDIT_PREVIEW:true},method,payload),
+    send:(chatId,text,options)=>sendBotMessage(env,chatId,text,options),telegram:(method,payload)=>callTelegramBotApi(env,method,payload)});
 }

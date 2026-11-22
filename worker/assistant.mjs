@@ -2,6 +2,7 @@ import { loadSchoolForecast } from './weather.mjs';
 import { summarizeWeather } from '../public/weather.mjs';
 import { AI_HISTORY_MESSAGES, AI_HISTORY_TTL_MS, AI_HISTORY_CONTENT_LIMIT, aiPlan, aiTranscribe } from './assistant-llm.mjs';
 import { sharedHistoryScope, historyAuthor, beginSharedHistory, loadSharedHistory, finishSharedHistory } from './assistant-history.mjs';
+import { recordBotAudit, pruneBotAudit } from './bot-audit.mjs';
 
 const aiAppLink = 'https://t.me/LetovoFitBot?startapp';
 const aiStatement = (env, sql, ...values) => env.DB.prepare(sql).bind(...values);
@@ -119,6 +120,7 @@ async function aiOffer(env, services, actorId, chatId, options, title, extra = {
   if (env.WEATHER_ENABLED === '1') {
     const relevant = rows.map(row => row.option).filter(option => !option.intent || ['book','reschedule','repeat'].includes(option.intent));
     if (relevant.length) {
+      await services.progress?.('Проверяю прогноз на время игры…');
       const forecast = await loadSchoolForecast();
       if (forecast.status !== 'ok') weatherNote = '\n\nПрогноз погоды пока недоступен. Можно выбрать игру и проверить погоду позже.';
       else {
@@ -196,6 +198,7 @@ async function aiCallback(callback, env, services) {
       await aiStatement(env, `UPDATE ai_proposals SET status='pending' WHERE id=? AND status='claimed'`, match[1]).run();
     }
   }
+  await recordBotAudit(env,'action_result',{ok:success,text:result});
   await services.telegram('answerCallbackQuery', { callback_query_id: callback.id, text: result.slice(0, 190), show_alert: !success });
   if (success) await services.telegram('editMessageText', { chat_id: callback.message.chat.id, message_id: callback.message.message_id, text:notice ?? result, reply_markup: { inline_keyboard: [] } }).catch(() => {});
   return true;
@@ -236,7 +239,7 @@ export async function handleAiUpdate(update, env, services) {
     && !/@LetovoFitBot\b/i.test(text) && message.reply_to_message?.from?.username?.toLowerCase() !== 'letovofitbot') return false;
   if (Number.isSafeInteger(update.update_id)) {
     const claim = await aiStatement(env, 'INSERT INTO ai_updates(id,created_at) VALUES(?,?) ON CONFLICT DO NOTHING RETURNING id', update.update_id, Date.now()).first();
-    if (!claim) return true;
+    if (!claim) {await recordBotAudit(env,'duplicate',{stage:'update'});return true;}
   }
   const actorId = String(message.from.id), chatId = message.chat.id;
   const sharedScope = sharedHistoryScope(message);
@@ -267,14 +270,16 @@ export async function handleAiUpdate(update, env, services) {
     }
     const rate = await aiStatement(env, `INSERT INTO ai_requests(id,actor_id,created_at) SELECT ?,?,?
       WHERE (SELECT count(*) FROM ai_requests WHERE actor_id=? AND created_at>?) < 10 RETURNING id`, crypto.randomUUID(), actorId, Date.now(), actorId, Date.now() - 300_000).first();
-    if (!rate) { await services.send(chatId, 'Слишком много запросов подряд. Попробуй через несколько минут.', extra); return true; }
+    if (!rate) { await recordBotAudit(env,'rate_limited',{});await services.send(chatId, 'Слишком много запросов подряд. Попробуй через несколько минут.', extra); return true; }
     if (message.voice) {
-      try { text = await aiTranscribe(message.voice, env, services.telegram, {deadline}); }
-      catch { await services.send(chatId, 'Не удалось распознать голосовое. Попробуй короткое сообщение до двух минут или напиши запрос текстом.', extra); return true; }
+      await services.progress?.('Распознаю голосовое сообщение…');
+      try { text = await aiTranscribe(message.voice, env, services.telegram, {deadline});await recordBotAudit(env,'transcript',{text}); }
+      catch(error) { await recordBotAudit(env,'failure',{stage:'transcription',error:error?.name});await services.send(chatId, 'Не удалось распознать голосовое. Попробуй короткое сообщение до двух минут или напиши запрос текстом.', extra); return true; }
     }
     text = text.replace(/^\/(play|book)(?:@\w+)?\s*/i, '').replace(/@LetovoFitBot\b/ig, '').trim().slice(0, 4000);
     if (!text) { await services.send(chatId, 'На какой площадке и когда хочешь поиграть? Например: «Теннис завтра после 17:00 на час».', extra); return true; }
     stage = 'snapshot';
+    await services.progress?.('Проверяю профиль и контекст разговора…');
     const context = await services.snapshot(actorId);
     let history = [];
     if (sharedScope) {
@@ -285,11 +290,18 @@ export async function handleAiUpdate(update, env, services) {
       if (saved?.updated_at >= Date.now() - AI_HISTORY_TTL_MS) { try { history = JSON.parse(saved.messages).slice(-AI_HISTORY_MESSAGES); } catch { /* Start fresh. */ } }
     }
     stage = 'model';
+    await recordBotAudit(env,'context',{historyMessages:history.length,historyAuthors:[...new Set(history.map(item=>item.actorId).filter(Boolean))],
+      currentDate:context.currentDate,mineCount:context.mine?.length,friendCount:context.friends?.length});
     const requestedAt = Date.now();
+    await services.progress?.('Разбираю запрос…');
     const plan = /^(?:мои (?:игры|брони)|покажи (?:мои )?(?:игры|брони))[.!?]*$/iu.test(text.trim())
       ? {intent:'list',reply:'Твои игры.'}
       : await aiPlan(text, { ...context, currentTime: aiClock(Date.now()),
         currentActor: { id: actorId, name: historyAuthor(message.from) } }, history, env, {deadline});
+    await recordBotAudit(env,'plan',{plan,elapsedMs:Math.max(0,Date.now()-requestedAt)});
+    const progressText={search:'Проверяю свободное время…',book:'Проверяю свободное время…',cancel:'Проверяю твою бронь…',invite:'Проверяю игру и получателя приглашения…',
+      reschedule:'Проверяю возможность переноса…',repeat:'Проверяю время для повторной игры…',leave:'Проверяю состав игры…',list:'Загружаю твои игры…',chat:'Готовлю ответ…'};
+    await services.progress?.(progressText[plan.intent]);
     stage = 'history';
     history.push({ role: 'user', content: text.slice(0, AI_HISTORY_CONTENT_LIMIT), createdAt: requestedAt },
       { role: 'assistant', content: JSON.stringify(plan).slice(0, AI_HISTORY_CONTENT_LIMIT), createdAt: Date.now() });
@@ -418,6 +430,7 @@ export async function handleAiUpdate(update, env, services) {
   } catch (error) {
     const failureCode = stage === 'model' ? String(error?.message ?? '').slice(0, 180) : String(error?.name ?? 'Error');
     console.warn('Assistant request failed', stage, error?.name, failureCode);
+    await recordBotAudit(env,'failure',{stage,error:error?.name,code:failureCode});
     if (Number.isSafeInteger(update.update_id)) {
       await aiStatement(env, 'UPDATE ai_updates SET failure_stage=?,failure_code=? WHERE id=?', stage, failureCode, update.update_id).run().catch(() => {});
     }
@@ -433,6 +446,7 @@ export async function handleAiUpdate(update, env, services) {
 
 export async function runAiGroupSuggestions(env, services, now = Date.now()) {
   if (!env.DB || !env.TELEGRAM_BOT_TOKEN) return;
+  await pruneBotAudit(env,now);
   const day = aiDay(now), [hours, minutes] = aiClock(now).split(':').map(Number), minute = hours * 60 + minutes;
   const { results } = await aiStatement(env, `UPDATE ai_groups SET last_date=? WHERE chat_id IN (SELECT chat_id FROM ai_groups WHERE active=1 AND minute<=? AND minute>? AND (last_date IS NULL OR last_date<>?) ORDER BY minute,chat_id LIMIT 10)
     RETURNING chat_id,owner_id`, day, minute, minute - 5, day).all();
