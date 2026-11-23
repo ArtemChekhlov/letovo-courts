@@ -99,7 +99,7 @@ export async function recordBotDelivery(env,method,input,result,error) {
 export function auditBotServices(env,services) {
   if (!env.BOT_AUDIT) return services;
   const wrapped={...services};
-  for (const method of ['snapshot','search','availability','book','cancel','invite','reschedule','repeat','leave','card']) {
+  for (const method of ['snapshot','search','availability','invitationAudience','invitationStatus','book','cancel','invite','reschedule','repeat','leave','card']) {
     if (typeof services[method]!=='function') continue;
     wrapped[method]=async (...args)=>{
       const startedAt=Date.now();

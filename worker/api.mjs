@@ -1376,6 +1376,7 @@ export async function sendReminders(env, now = Date.now()) {
   const counts = { sent: 0, retried: 0, failed: 0 };
   const db = env.DB;
   if (!db || !env.TELEGRAM_BOT_TOKEN) return counts;
+  await sendAiInvitations(env,now).catch(error=>console.warn('Invitation queue failed',error?.name));
   await refreshGameCards(env,now);
   await statement(db, `INSERT INTO game_notices (booking_id, user_id, actor_id, kind, revision)
     SELECT b.id, b.host_id, b.host_id, 'roster', b.revision FROM bookings b JOIN users u ON u.id = b.host_id
@@ -1449,6 +1450,40 @@ export async function sendReminders(env, now = Date.now()) {
   return counts;
 }
 
+async function aiInvitationFriends(env,userId) {
+  const {results}=await statement(env.DB,`SELECT p.id FROM friendships f JOIN users p
+    ON p.id=CASE WHEN f.user_a=? THEN f.user_b ELSE f.user_a END
+    WHERE f.status='accepted' AND (f.user_a=? OR f.user_b=?) ORDER BY p.id`,userId,userId,userId).all();
+  return results;
+}
+async function aiInvitationHash(targets) {
+  return Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',encoder.encode(JSON.stringify(targets.map(row=>row.id))))),byte=>byte.toString(16).padStart(2,'0')).join('');
+}
+export async function sendAiInvitations(env,now=Date.now(),bookingId=null,limit=6) {
+  if(!env.DB||!env.TELEGRAM_BOT_TOKEN)return;
+  await statement(env.DB,"UPDATE bot_game_invitations SET status='uncertain',updated_at=? WHERE status='claimed' AND updated_at<?",now,now-5*60_000).run();
+  const {results}=await statement(env.DB,`UPDATE bot_game_invitations SET status='claimed',updated_at=?
+    WHERE (booking_id,revision,user_id) IN (SELECT booking_id,revision,user_id FROM bot_game_invitations
+      WHERE (status='pending' OR (status='retry' AND retry_at<=?)) AND (? IS NULL OR booking_id=?)
+      ORDER BY created_at,booking_id,user_id LIMIT ?) RETURNING *`,now,now,bookingId,bookingId,limit).all();
+  for(const row of results) {
+    let status='skipped',retryAt=0;
+    const booking=await statement(env.DB,`SELECT * FROM bookings WHERE id=? AND host_id=? AND revision=? AND visibility='open' AND starts_at>?`,row.booking_id,row.host_id,row.revision,now).first();
+    const member=await statement(env.DB,"SELECT 1 FROM join_requests WHERE booking_id=? AND user_id=? AND status='accepted'",row.booking_id,row.user_id).first();
+    const friend=booking&&(row.friends_only||booking.audience==='friends')?await statement(env.DB,
+      "SELECT 1 FROM friendships WHERE user_a=min(?,?) AND user_b=max(?,?) AND status='accepted'",row.host_id,row.user_id,row.host_id,row.user_id).first():true;
+    if(booking&&friend&&!member) {
+      try {
+        const response=await sendNotification(env,row.user_id,`Тебя приглашают на игру.\n${venueNames.get(booking.venue_id)} · ${whenRussian.format(booking.starts_at)}–${joinTimeRussian.format(booking.ends_at)} (МСК).\nУчастие подтвердит организатор.`,{reply_markup:{inline_keyboard:[[{text:'Открыть приглашение',url:`https://t.me/LetovoFitBot?startapp=game_${booking.id}`}]]}},'optional');
+        status=response.skipped?'skipped':response.ok?'sent':response.error_code===429?'retry':'failed';
+        if(status==='retry')retryAt=now+Math.max(60,Number(response.parameters?.retry_after??60))*1000;
+      } catch {status='uncertain';}
+    }
+    await statement(env.DB,`UPDATE bot_game_invitations SET status=?,retry_at=?,updated_at=?
+      WHERE booking_id=? AND revision=? AND user_id=? AND status='claimed'`,status,retryAt,now,row.booking_id,row.revision,row.user_id).run();
+  }
+}
+
 export function assistantServices(env) {
   async function snapshot(userId, date = today()) {
     const user = await statement(env.DB, 'SELECT first_name,last_name,booking_preferences FROM users WHERE id = ?', userId).first();
@@ -1458,7 +1493,7 @@ export function assistantServices(env) {
       mine:data.mine.filter(game=>timeAt(game.date,game.endMinute)>Date.now()).sort((a,b)=>timeAt(a.date,a.startMinute)-timeAt(b.date,b.startMinute)).slice(0,30).map(({id,venueId,date,startMinute,endMinute,visibility,relation,revision,originalEndMinute})=>({id,venueId,date,startMinute,endMinute,visibility,relation,revision,originalEndMinute})),
       recent:data.mine.filter(game=>game.relation==='mine'&&timeAt(game.date,game.endMinute)<=Date.now()).sort((a,b)=>timeAt(b.date,b.endMinute)-timeAt(a.date,a.endMinute)).slice(0,10).map(({id,venueId,date,startMinute,endMinute,visibility,relation,revision,originalEndMinute})=>({id,venueId,date,startMinute,endMinute,visibility,relation,revision,originalEndMinute})),
       venues:VENUES.map(({id,name,sport})=>({id,name,sport})),
-      friends:data.friends.filter(friend=>friend.status==='accepted').slice(0,30).map(({name,username})=>({name,username})),currentDate:today()};
+      friends:data.friends.filter(friend=>friend.status==='accepted').map(({name,username})=>({name,username})),currentDate:today()};
   }
   async function availability(userId, criteria = {}) {
     const day=criteria.date??today(), now=Date.now();
@@ -1514,16 +1549,48 @@ export function assistantServices(env) {
     if(!row)throw new RequestError(409,'Обнови свободное время перед записью.');
     return {id:row.id,venueId,date,startMinute,endMinute,maxParticipants,minParticipants,visibility,audience,gameFormat,skillLevel};
   }
-  async function invite(userId,{bookingId,username}) {
+  async function invitationAudience(userId) {
+    const targets=await aiInvitationFriends(env,userId);
+    return {count:targets.length,friendSetHash:await aiInvitationHash(targets)};
+  }
+  async function invitationStatus(userId,{bookingId,username}) {
+    const booking=await statement(env.DB,'SELECT id,revision FROM bookings WHERE id=? AND host_id=?',requiredId(bookingId),userId).first();
+    if(!booking)return {exists:false};
+    const {results}=await statement(env.DB,`SELECT i.status,count(*) count FROM bot_game_invitations i JOIN users u ON u.id=i.user_id
+      WHERE i.booking_id=? AND i.revision=? AND i.host_id=? AND (? IS NULL OR lower(u.username)=lower(?)) GROUP BY i.status`,
+      booking.id,booking.revision,userId,username??null,String(username??'').replace(/^@/,'')).all();
+    return {exists:true,counts:Object.fromEntries(results.map(row=>[row.status,row.count]))};
+  }
+  async function invite(userId,{bookingId,username,allFriends=false,friendSetHash}) {
     await requireProfileComplete(env.DB,userId);
     const booking=await statement(env.DB,`SELECT * FROM bookings WHERE id=? AND host_id=? AND visibility='open' AND starts_at>?`,requiredId(bookingId),userId,Date.now()).first();
     if(!booking)throw new RequestError(403,'Приглашать можно только в свою предстоящую открытую игру.');
-    if(typeof username!=='string'||!/^@?[a-z0-9_]{5,32}$/i.test(username))throw new RequestError(400,'Укажи @username получателя.');
-    const target=await statement(env.DB,'SELECT id FROM users WHERE lower(username)=lower(?)',username.replace(/^@/,'')).first();
-    if(!target||target.id===userId)throw new RequestError(404,'Получатель должен хотя бы раз открыть приложение.');
-    if(booking.audience==='friends'&&!await statement(env.DB,`SELECT 1 FROM friendships WHERE user_a=min(?,?) AND user_b=max(?,?) AND status='accepted'`,userId,target.id,userId,target.id).first())throw new RequestError(403,'Эта игра доступна только друзьям организатора.');
-    const response=await sendNotification(env,target.id,`Тебя приглашают на игру.\n${venueNames.get(booking.venue_id)} · ${whenRussian.format(booking.starts_at)}–${joinTimeRussian.format(booking.ends_at)} (МСК).\nУчастие подтвердит организатор.`,{reply_markup:{inline_keyboard:[[{text:'Открыть приглашение',url:`https://t.me/LetovoFitBot?startapp=game_${booking.id}`}]]}},'optional');
-    return {sent:response.ok&&!response.skipped,message:response.skipped?'Получатель отключил приглашения.':response.ok?'Приглашение отправлено.':'Не удалось доставить приглашение. Получателю нужно запустить бота.'};
+    let targets;
+    if(allFriends) {
+      targets=await aiInvitationFriends(env,userId);
+      if(!friendSetHash||friendSetHash!==await aiInvitationHash(targets))throw new RequestError(409,'Список друзей изменился. Запроси приглашение ещё раз, чтобы подтвердить новый список.');
+    } else {
+      if(typeof username!=='string'||!/^@?[a-z0-9_]{5,32}$/i.test(username))throw new RequestError(400,'Укажи @username получателя.');
+      const target=await statement(env.DB,'SELECT id FROM users WHERE lower(username)=lower(?)',username.replace(/^@/,'')).first();
+      if(!target||target.id===userId)throw new RequestError(404,'Получатель должен хотя бы раз открыть приложение.');
+      if(booking.audience==='friends'&&!await statement(env.DB,`SELECT 1 FROM friendships WHERE user_a=min(?,?) AND user_b=max(?,?) AND status='accepted'`,userId,target.id,userId,target.id).first())throw new RequestError(403,'Эта игра доступна только друзьям организатора.');
+      targets=[target];
+    }
+    const now=Date.now();
+    if(targets.length)await env.DB.batch(targets.map(target=>statement(env.DB,`INSERT INTO bot_game_invitations(booking_id,revision,user_id,host_id,friends_only,created_at,updated_at)
+      VALUES(?,?,?,?,?,?,?) ON CONFLICT(booking_id,revision,user_id) DO UPDATE SET status='pending',retry_at=0,
+        friends_only=max(bot_game_invitations.friends_only,excluded.friends_only),updated_at=excluded.updated_at
+      WHERE bot_game_invitations.status='failed' OR (bot_game_invitations.status='skipped'
+        AND (SELECT notification_mode FROM users WHERE id=excluded.user_id)='all'
+        AND NOT EXISTS (SELECT 1 FROM join_requests WHERE booking_id=excluded.booking_id AND user_id=excluded.user_id AND status='accepted'))`,booking.id,booking.revision,target.id,userId,allFriends?1:0,now,now)));
+    await sendAiInvitations(env,now,booking.id,allFriends?3:1);
+    const {results:allRecords}=await statement(env.DB,'SELECT user_id,status FROM bot_game_invitations WHERE booking_id=? AND revision=?',booking.id,booking.revision).all();
+    const targetIds=new Set(targets.map(target=>target.id)),records=allRecords.filter(row=>targetIds.has(row.user_id));
+    const count=status=>records.filter(row=>row?.status===status).length;
+    const sent=count('sent'),queued=count('pending')+count('retry')+count('claimed'),skipped=count('skipped'),failed=count('failed')+count('uncertain');
+    const message=allFriends?`Приглашения друзьям: отправлено ${sent}${queued?`, в очереди ${queued}`:''}${skipped?`, пропущено ${skipped} (настройки рассылки или участие)`:''}${failed?`, не удалось подтвердить доставку ${failed}`:''}.`
+      :sent?'Приглашение отправлено.':queued?'Приглашение поставлено в очередь.':skipped?'Получатель отключил приглашения или уже участвует в игре.':'Не удалось подтвердить доставку приглашения. Получателю может потребоваться запустить бота.';
+    return {sent:allFriends?sent:sent>0,queued,skipped,failed,message};
   }
   async function cancel(userId, { bookingId, revision }) {
     const row = await statement(env.DB, 'SELECT host_id, revision FROM bookings WHERE id = ?', requiredId(bookingId)).first();
@@ -1592,7 +1659,7 @@ export function assistantServices(env) {
     if (conflict) throw new RequestError(409, conflict);
     throw error;
   }};
-  return auditBotServices(env,{snapshot,search,availability,book:guard(book),cancel:guard(cancel),invite,reschedule:guard(reschedule),repeat:guard(repeat),leave:guard(leave),
+  return auditBotServices(env,{snapshot,search,availability,invitationAudience,invitationStatus,book:guard(book),cancel:guard(cancel),invite,reschedule:guard(reschedule),repeat:guard(repeat),leave:guard(leave),
     card:(userId,chatId,bookingId,extra)=>sendGameCard(env,userId,chatId,bookingId,extra),
     preview:(method,payload)=>callTelegramBotApi({...env,BOT_AUDIT_PREVIEW:true},method,payload),
     send:(chatId,text,options)=>sendBotMessage(env,chatId,text,options),telegram:(method,payload)=>callTelegramBotApi(env,method,payload)});

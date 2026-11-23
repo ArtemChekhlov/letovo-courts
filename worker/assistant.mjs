@@ -3,6 +3,7 @@ import { summarizeWeather } from '../public/weather.mjs';
 import { AI_HISTORY_MESSAGES, AI_HISTORY_TTL_MS, AI_HISTORY_CONTENT_LIMIT, aiPlan, aiTranscribe } from './assistant-llm.mjs';
 import { sharedHistoryScope, historyAuthor, beginSharedHistory, loadSharedHistory, finishSharedHistory } from './assistant-history.mjs';
 import { recordBotAudit, pruneBotAudit } from './bot-audit.mjs';
+import { beginAiDialogue, currentAiDialogue, saveAiDialogue, validAiDialogueChoice, completeAiDialogue, reconcileAiDialogue, resolveAiInvitee, aiInviteeCandidates, dialogueCriteria } from './assistant-dialogue.mjs';
 
 const aiAppLink = 'https://t.me/LetovoFitBot?startapp';
 const aiStatement = (env, sql, ...values) => env.DB.prepare(sql).bind(...values);
@@ -14,15 +15,6 @@ const aiDay = (now) => {
 };
 const aiClock = (now) => new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Moscow', hour: '2-digit', minute: '2-digit', hour12: false }).format(now);
 const aiAppButton = { text: 'Открыть Letovo.Fit', url: aiAppLink };
-
-function aiInvitee(plan, context, text) {
-  const username = String(plan.inviteeUsername ?? plan.username ?? '').replace(/^@/, '');
-  if (!/^[a-z0-9_]{5,32}$/i.test(username)) return null;
-  const explicit = new RegExp(`@${username}\\b`, 'i').test(text);
-  const named = typeof plan.inviteeName === 'string' && text.toLocaleLowerCase('ru').includes(plan.inviteeName.toLocaleLowerCase('ru'));
-  const friend = context.friends?.some(item => item.username?.toLowerCase() === username.toLowerCase());
-  return explicit || (named && friend) ? {username,explicit} : null;
-}
 
 export function aiSearchExplanation(report) {
   if (!report?.date) return report?.options?.length
@@ -110,7 +102,7 @@ async function aiOffer(env, services, actorId, chatId, options, title, extra = {
     const source = ['reschedule', 'repeat'].includes(option.intent) && option.sourceDate
       ? ` · было ${option.sourceDate.slice(8, 10)}.${option.sourceDate.slice(5, 7)} ${aiMinute(option.sourceStartMinute)}` : '';
     return [{
-      text: `${label ? label + ' · ' : ''}${option.venueName ?? option.venueId} · ${option.date.slice(8, 10)}.${option.date.slice(5, 7)} · ${aiMinute(option.startMinute)}–${aiMinute(option.endMinute)}${source}${option.inviteUsername ? ` · + @${option.inviteUsername}` : ''}`,
+      text: `${label ? label + ' · ' : ''}${option.venueName ?? option.venueId} · ${option.date.slice(8, 10)}.${option.date.slice(5, 7)} · ${aiMinute(option.startMinute)}–${aiMinute(option.endMinute)}${source}${option.inviteUsername ? ` · + @${option.inviteUsername}` : option.inviteAllFriends?` · + все друзья (${option.friendCount})`:''}`,
       callback_data: `ai:b:${id}`,
     }];
   });
@@ -152,9 +144,12 @@ async function aiCallback(callback, env, services) {
   if (row) {
     try {
       const option = JSON.parse(row.payload);
+      if(!await validAiDialogueChoice(env,actorId,option))throw Object.assign(new Error('Ты уже уточнил запрос. Выбери вариант из последнего ответа.'),{status:409});
+      let deliveredInvitation=null,createdBookingId=option.bookingId;
       if (option.intent === 'invite') {
-        const response = await services.invite(actorId, option);
+        const response = await services.invite(actorId, {...option,allFriends:option.inviteAllFriends});
         result = response.message;
+        deliveredInvitation=response;
       } else if (option.intent === 'cancel') {
         const response = await services.cancel(actorId, option);
         result = response.message;
@@ -174,14 +169,19 @@ async function aiCallback(callback, env, services) {
           try { await services.card(actorId, chatId, response.id, callback.message?.message_thread_id ? { message_thread_id: callback.message.message_thread_id } : {}); } catch { /* The parent card is best effort. */ }
         }
       } else {
+        if(option.inviteAllFriends&&option.friendSetHash!==(await services.invitationAudience(actorId)).friendSetHash)
+          throw Object.assign(new Error('Список друзей изменился. Запроси варианты ещё раз перед бронированием.'),{status:409});
         const booking = await services.book(actorId, option);
+        createdBookingId=booking.id;
         result = 'Площадка забронирована.';
         notice = `Готово: ${option.venueName ?? option.venueId} · ${option.date} · ${aiMinute(option.startMinute)}–${aiMinute(option.endMinute)} (МСК).`;
-        if (option.inviteUsername) {
+        if (option.inviteUsername||option.inviteAllFriends) {
           try {
-            const invitation = await services.invite(actorId, {bookingId:booking.id,username:option.inviteUsername});
+            const invitation = await services.invite(actorId, {bookingId:booking.id,username:option.inviteUsername,allFriends:option.inviteAllFriends,friendSetHash:option.friendSetHash});
+            deliveredInvitation=invitation;
             notice += `\n${invitation.message}`;
           } catch (error) {
+            deliveredInvitation={failed:true};
             notice += `\nБронь создана, но приглашение не отправлено: ${error?.status ? error.message : 'попробуй пригласить друга ещё раз.'}`;
           }
         }
@@ -191,6 +191,7 @@ async function aiCallback(callback, env, services) {
       }
       success = true;
       await aiStatement(env, `UPDATE ai_proposals SET status='done' WHERE id=?`, match[1]).run();
+      await completeAiDialogue(env,actorId,option,createdBookingId,deliveredInvitation).catch(()=>{});
       // The chosen option resolves this set, including buttons for other courts.
       await aiStatement(env, `DELETE FROM ai_proposals WHERE actor_id=? AND chat_id=? AND id<>? AND status='pending'`, actorId, chatId, match[1]).run();
     } catch (error) {
@@ -281,6 +282,11 @@ export async function handleAiUpdate(update, env, services) {
     stage = 'snapshot';
     await services.progress?.('Проверяю профиль и контекст разговора…');
     const context = await services.snapshot(actorId);
+    const dialogue=await beginAiDialogue(env,actorId,sharedScope??`bot:private:${chatId}`);
+    if(dialogue.task?.bookingId&&typeof services.invitationStatus==='function') {
+      dialogue.task.invitationStatus=await services.invitationStatus(actorId,{bookingId:dialogue.task.bookingId,
+        username:dialogue.task.inviteAllFriends?null:dialogue.task.inviteeUsername}).catch(()=>({unavailable:true}));
+    }
     let history = [];
     if (sharedScope) {
       sharedTurnId = await beginSharedHistory(env, sharedScope, message.from, text, Date.now());
@@ -294,11 +300,19 @@ export async function handleAiUpdate(update, env, services) {
       currentDate:context.currentDate,mineCount:context.mine?.length,friendCount:context.friends?.length});
     const requestedAt = Date.now();
     await services.progress?.('Разбираю запрос…');
-    const plan = /^(?:мои (?:игры|брони)|покажи (?:мои )?(?:игры|брони))[.!?]*$/iu.test(text.trim())
+    let plan = /^(?:мои (?:игры|брони)|покажи (?:мои )?(?:игры|брони))[.!?]*$/iu.test(text.trim())
       ? {intent:'list',reply:'Твои игры.'}
-      : await aiPlan(text, { ...context, currentTime: aiClock(Date.now()),
-        currentActor: { id: actorId, name: historyAuthor(message.from) } }, history, env, {deadline,onReply:services.partial});
+      : await aiPlan(text, { ...context, pendingTask:dialogue.task,currentTime: aiClock(Date.now()),
+        currentActor: { id: actorId, name: historyAuthor(message.from) } }, history, env, {deadline,
+          onReply:['recipient','choice'].includes(dialogue.task?.phase)?undefined:services.partial});
     await recordBotAudit(env,'plan',{plan,elapsedMs:Math.max(0,Date.now()-requestedAt)});
+    if(!await currentAiDialogue(env,dialogue)){await recordBotAudit(env,'superseded',{});return true;}
+    plan=reconcileAiDialogue(plan,dialogue.task,text);
+    if(plan.clearInvitation&&dialogue.task?.kind==='invite') {
+      const hasGame=Boolean(dialogue.task?.bookingId);
+      await saveAiDialogue(env,dialogue,null);plan.intent='chat';plan.reply=hasGame
+        ?'Хорошо, никого не приглашаю. Сама игра остаётся в твоих бронях.':'Хорошо, никого не приглашаю.';
+    }
     const progressText={search:'Проверяю свободное время…',book:'Проверяю свободное время…',cancel:'Проверяю твою бронь…',invite:'Проверяю игру и получателя приглашения…',
       reschedule:'Проверяю возможность переноса…',repeat:'Проверяю время для повторной игры…',leave:'Проверяю состав игры…',list:'Загружаю твои игры…',chat:'Готовлю ответ…'};
     await services.progress?.(progressText[plan.intent]);
@@ -389,19 +403,50 @@ export async function handleAiUpdate(update, env, services) {
     if (!context.profile?.profileComplete) {
       await services.send(chatId, 'Сначала открой приложение и укажи имя и фамилию. После этого я смогу бронировать от твоего имени и приглашать игроков.', { ...extra, reply_markup: { inline_keyboard: [[aiAppButton]] } }); return true;
     }
+    const invitationRequested=Boolean(plan.inviteeName||plan.inviteeUsername||plan.inviteAllFriends||plan.intent==='invite');
+    const target=invitationRequested?resolveAiInvitee(plan,context,text):null;
+    let invitationChoice={};
+    if(target?.allFriends) {
+      const audience=await services.invitationAudience(actorId);
+      if(!audience.count){await services.send(chatId,'У тебя пока нет принятых друзей в приложении. Добавь их во вкладке «Друзья».',extra);return true;}
+      invitationChoice={inviteAllFriends:true,friendCount:audience.count,friendSetHash:audience.friendSetHash};
+    } else if(target)invitationChoice={inviteUsername:target.username,inviteeName:plan.inviteeName};
+    const unfinished=(kind,phase)=>({kind,phase,criteria:dialogueCriteria(plan),bookingId:plan.bookingId??null,
+      inviteeName:plan.inviteeName??null,inviteeUsername:target?.username??null,
+      inviteAllFriends:target?.allFriends===true});
+    const recipientQuestion=()=>{
+      const friends=aiInviteeCandidates(plan.inviteeName,context).slice(0,5);
+      return `Кого ты имеешь в виду${plan.inviteeName?' под «'+plan.inviteeName+'»':''}? Напиши имя друга или @username — параметры игры уже помню.`
+        +(friends.length?'\nТвои друзья: '+friends.map(friend=>`${friend.name} (@${friend.username.replace(/^@/,'')})`).join(', ')+'.':'');
+    };
     if (plan.intent === 'invite') {
-      const target = aiInvitee(plan,context,text);
-      const followup = /^@[a-z0-9_]{5,32}[.!?\s]*$/i.test(text) && history.some(item => item.role==='user'
-        && (!item.actorId || item.actorId===actorId) && /приглас|позови|позвать|приглашение/i.test(item.content));
-      if (!target || (!/приглас|позови|позвать|приглашение/i.test(text) && !followup)) {
-        await services.send(chatId, 'Укажи, кого пригласить: «Пригласи @username на мою ближайшую игру».', extra); return true;
+      let games=context.mine.filter(game=>game.relation==='mine'&&game.visibility==='open'&&aiUpcoming(game)
+        &&(!plan.date||game.date===plan.date)
+        &&(plan.startMinute==null||game.startMinute===plan.startMinute)
+        &&(!plan.venueId||game.venueId===plan.venueId)
+        &&(!plan.sport||context.venues.find(venue=>venue.id===game.venueId)?.sport===plan.sport));
+      if(plan.bookingId&&(plan.bookingVerified||text.includes(plan.bookingId)))games=games.filter(game=>game.id===plan.bookingId);
+      games.sort((a,b)=>a.date.localeCompare(b.date)||a.startMinute-b.startMinute);
+      if(/ближайш/iu.test(text))games=games.slice(0,1);
+      if(games.length) {
+        const task=unfinished('invite',target?'choice':'recipient');
+        if(games.length===1)task.bookingId=games[0].id;
+        const choice=await saveAiDialogue(env,dialogue,task);if(!choice)return true;
+        if(!target){await services.send(chatId,recipientQuestion(),extra);return true;}
+        const who=target.allFriends?`всех друзей (${invitationChoice.friendCount})`:`@${target.username}`;
+        await aiOffer(env,services,actorId,chatId,games.map(game=>({...game,...choice,...invitationChoice,intent:'invite',bookingId:game.id,
+          username:target.username,venueName:context.venues.find(venue=>venue.id===game.venueId)?.name})),
+          `Пригласить ${who}? Выбери игру. Нажатие подтвердит отправку приглашений.`,extra);
+        return true;
       }
-      const {username} = target;
-      const games = context.mine.filter((game) => game.relation === 'mine' && game.visibility === 'open' && (!plan.bookingId || game.id === plan.bookingId));
-      if (games.length === 1 && !guest && target.explicit && !followup) { const response = await services.invite(actorId, { bookingId: games[0].id, username }); await services.send(chatId, response.message, extra); }
-      else if (games.length) await aiOffer(env, services, actorId, chatId, games.map((game) => ({ ...game, intent: 'invite', bookingId: game.id, username, venueName: context.venues.find((v) => v.id === game.venueId)?.name })), `В какую игру пригласить @${username}?`, extra);
-      else await services.send(chatId, 'Нет подходящей предстоящей открытой игры. Сначала создай её в приложении или попроси меня забронировать.', extra);
-      return true;
+      if(!plan.date||(!plan.sport&&!plan.venueId)) {
+        await saveAiDialogue(env,dialogue,unfinished('invite',target?'choice':'recipient'));
+        await services.send(chatId,target?'На какую игру пригласить? Напиши вид спорта и день — если своей игры ещё нет, предложу время для новой.':recipientQuestion(),extra);
+        return true;
+      }
+      // A requested game need not exist yet. Offer a new booking with the same
+      // recipients instead of redirecting the user to an unrelated older game.
+      plan.intent='search';
     }
     stage = 'search';
     let report = typeof services.availability === 'function' ? await services.availability(actorId,plan) : {options:await services.search(actorId,plan)};
@@ -410,17 +455,21 @@ export async function handleAiUpdate(update, env, services) {
       const wider = await services.availability(actorId,{...plan,startMinute:null,endMinute:null});
       if(wider.options.length) {report=wider;title+='\nВ этот же день есть другое время:';}
     }
-    if (!report.options.length) { await services.send(chatId,title,extra);return true; }
-    const invitationRequested = Boolean(plan.inviteeName || plan.inviteeUsername);
-    const target = invitationRequested ? aiInvitee(plan,context,text) : null;
-    if (target) title += `\nПосле выбора времени приглашу @${target.username}. Нажатие кнопки подтвердит и бронь, и приглашение.`;
-    else if (invitationRequested) title += `\nЧтобы пригласить ${plan.inviteeName ? '«'+plan.inviteeName+'»' : 'друга'}, пришли его @username — по одному имени я не стану выбирать человека наугад.`;
-    const options = report.options.map(option=>target?{...option,inviteUsername:target.username}:option);
+    if (!report.options.length) { await saveAiDialogue(env,dialogue,unfinished('booking','choice'));await services.send(chatId,title,extra);return true; }
+    const task=unfinished('booking',invitationRequested&&!target?'recipient':'choice');
+    const choice=await saveAiDialogue(env,dialogue,task);if(!choice)return true;
+    if(invitationRequested&&!target) {
+      await services.send(chatId,title+'\n'+recipientQuestion(),extra);return true;
+    }
+    if(target?.allFriends)title+=`\nПосле выбора времени приглашу всех друзей (${invitationChoice.friendCount}). Нажатие подтвердит и бронь, и приглашения. Приглашение не занимает место автоматически.`;
+    else if(target)title+=`\nПосле выбора времени приглашу @${target.username}. Нажатие кнопки подтвердит и бронь, и приглашение.`;
+    const options=report.options.map(option=>({...option,...choice,...invitationChoice}));
     const exact = !guest && !invitationRequested && plan.intent === 'book' && /заброниру|запиши|резервиру/i.test(text) && !/(?:не|без)\s+(?:брони|запис|резерв)/i.test(text)
       && /(?:\d{1,2}[:.]\d{2}|\bв\s+\d{1,2}\b)/.test(text) && /(?:\d{1,2}[:.]\d{2}\s*[–—-]|до\s+\d{1,2}|на\s+(?:час|полчаса|\d+\s*(?:мин|час)))/i.test(text)
       && options.length === 1 && options[0].date === plan.date && options[0].startMinute === plan.startMinute;
     if (exact) {
       const booked = await services.book(actorId, options[0]);
+      await completeAiDialogue(env,actorId,options[0],booked.id,null).catch(()=>{});
       let cardShown = false;
       if (typeof services.card === 'function' && booked?.id) {
         try { cardShown = (await services.card(actorId, chatId, booked.id, extra))?.ok === true; } catch { /* Keep a text fallback. */ }
@@ -461,6 +510,7 @@ export async function runAiGroupSuggestions(env, services, now = Date.now()) {
     aiStatement(env, 'DELETE FROM ai_proposals WHERE expires_at<?', now - 86_400_000),
     aiStatement(env, 'DELETE FROM ai_requests WHERE created_at<?', now - 300_000),
     aiStatement(env, 'DELETE FROM ai_history WHERE updated_at<?', now - AI_HISTORY_TTL_MS),
+    aiStatement(env, 'DELETE FROM ai_dialogue_tasks WHERE updated_at<?', now - AI_HISTORY_TTL_MS),
     aiStatement(env, 'DELETE FROM ai_guest_messages WHERE expires_at<?', now),
     aiStatement(env, 'DELETE FROM ai_guest_requests WHERE created_at<?', now - 86_400_000),
     aiStatement(env, `DELETE FROM ai_chat_history WHERE scope NOT IN (
