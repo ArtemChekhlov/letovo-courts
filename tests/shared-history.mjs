@@ -29,6 +29,9 @@ assert.equal(sql.prepare('SELECT count(*) n FROM ai_chat_history WHERE scope=?')
 const migrated = JSON.stringify(sql.prepare('SELECT * FROM ai_chat_history').all());
 assert.ok(!migrated.includes('PRIVATE_BOT_DIALOG'));
 assert.ok(!migrated.includes('DO_NOT_SHARE_INTERNAL_PLAN'));
+const beforeExpansion=sql.prepare('SELECT id,scope,user_text FROM ai_chat_history ORDER BY id').all();
+sql.exec(readFileSync(new URL('migrations/0020_full_chat_messages.sql',root),'utf8'));
+assert.deepEqual(sql.prepare('SELECT id,scope,user_text FROM ai_chat_history ORDER BY id').all(),beforeExpansion,'Expand messages without dropping existing history');
 
 class SharedStatement {
   constructor(text, params = []) { this.text = text; this.params = params; }
@@ -67,12 +70,16 @@ for (let index = 0; index < 25; index++) {
   await finishSharedHistory(env, id, ['Ответ'], now + 10 + index);
 }
 history = await loadSharedHistory(env, scope, -1);
-assert.equal(history.length, 40, 'Twenty exchanges total across all participants');
-assert.equal(history[0].content, 'turn-5');
+assert.equal(history.length,54,'Keep all fitting exchanges across participants, beyond the old cap');
+assert.equal(history[0].content,'Хочу теннис');
+const fullScope='chat:group:long-message:0',fullText='А'.repeat(3100)+'long-shared-tail';
+const longId=await beginSharedHistory(env,fullScope,{id:42},fullText,now);
+await finishSharedHistory(env,longId,['Ответ'],now+1);
+assert.equal((await loadSharedHistory(env,fullScope,-1))[0].content,fullText,'Preserve long messages beyond the legacy 2000-character column');
 const newest = sql.prepare('SELECT max(updated_at) t FROM ai_chat_history WHERE scope=?').get(scope).t;
 await beginSharedHistory(env, scope, { id: 42 }, 'at-one-day', newest + AI_HISTORY_TTL_MS);
-assert.equal((await loadSharedHistory(env, scope, -1)).length, 39, 'Old context survives a full day of inactivity');
+assert.equal((await loadSharedHistory(env, scope, -1)).length,55,'Old context survives a full day of inactivity');
 await beginSharedHistory(env, scope, { id: 43 }, 'expired-start', newest + AI_HISTORY_TTL_MS * 2 + 1);
 assert.equal((await loadSharedHistory(env, scope, -1)).length, 1, 'After expiry a friend also starts a fresh shared context');
 sql.close();
-console.log('Shared history passed: safe legacy migration, reciprocal guest pair IDs, normal/guest groups, separate topics/PMs, concurrent appends, speaker labels, twenty exchanges and 24-hour expiry');
+console.log('Shared history passed: safe legacy migration, reciprocal guest pair IDs, normal/guest groups, separate topics/PMs, concurrent appends, speaker labels, budgeted exchanges and 24-hour expiry');

@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { readFileSync, readdirSync } from 'node:fs';
 import { handleAiUpdate, runAiGroupSuggestions } from '../worker/assistant.mjs';
 import { handleGuestUpdate } from '../worker/guest.mjs';
-import { AI_HISTORY_MESSAGES, AI_HISTORY_TTL_MS, aiPlan } from '../worker/assistant-llm.mjs';
+import { AI_HISTORY_TTL_MS, aiPlan } from '../worker/assistant-llm.mjs';
 import { VENUES, today, timeAt } from '../public/domain.mjs';
 
 const root = new URL('../', import.meta.url), sqlite = new DatabaseSync(':memory:');
@@ -37,11 +37,11 @@ async function ask(text, actor = 42, chatId = 42) {
 const row = (actor = '42', chat = '42') => sqlite.prepare('SELECT * FROM ai_history WHERE actor_id=? AND chat_id=?').get(actor, chat);
 const payloadText = () => JSON.stringify(lastPayload.messages);
 try {
-  for (let index = 0; index < 21; index++) await ask(`remember-marker-${index}`);
-  assert.equal(JSON.parse(row().messages).length, AI_HISTORY_MESSAGES);
-  assert.equal(JSON.parse(row().messages)[0].content, 'remember-marker-1', 'Keep the last twenty complete exchanges');
-  assert.match(payloadText(), /remember-marker-0/, 'The model receives twenty previous exchanges, not only three or five');
-  assert.equal(lastPayload.messages.length, 2 + 40 + 1);
+  for (let index = 0; index < 45; index++) await ask(`remember-marker-${index}`);
+  assert.equal(JSON.parse(row().messages).length,90);
+  assert.equal(JSON.parse(row().messages)[0].content, 'remember-marker-0', 'Keep history beyond the former forty-message cap');
+  assert.match(payloadText(), /remember-marker-0/, 'The model receives all fitting prior exchanges');
+  assert.equal(lastPayload.messages.length, 2 + 88 + 1);
   assert.match(payloadText(), /История: \d{4}-\d{2}-\d{2} \d{2}:\d{2} МСК/);
   assert.ok(JSON.parse(row().messages).every(message => Number.isSafeInteger(message.createdAt)));
 
@@ -71,12 +71,12 @@ try {
 
   // Seed a long previous message to ensure the planner no longer cuts it at 800.
   const extended = JSON.parse(row().messages);
-  extended[0].content = 'x'.repeat(1100) + 'long-message-tail-marker';
+  extended[0].content = 'x'.repeat(3100) + 'long-message-tail-marker';
   sqlite.prepare('UPDATE ai_history SET messages=? WHERE actor_id=? AND chat_id=?').run(JSON.stringify(extended), '42', '42');
   now = row().updated_at + 23 * 60 * 60_000;
   await ask('after-23-hours-marker');
   assert.match(payloadText(), /long-message-tail-marker/);
-  assert.match(payloadText(), /remember-marker-20/, 'Context survives an overnight pause');
+  assert.match(payloadText(), /remember-marker-44/, 'Context survives an overnight pause');
   now = row().updated_at + AI_HISTORY_TTL_MS - 6 * 60_000;
   await ask('at-24-hour-boundary');
   assert.match(payloadText(), /after-23-hours-marker/, 'The full 24-hour boundary is retained');
@@ -96,4 +96,4 @@ try {
   globalThis.fetch = originalFetch;
   sqlite.close();
 }
-console.log('Assistant history passed: 20 exchanges, dated 24-hour retention, shared group/pair history, author identity, current actor and cross-chat/PM isolation');
+console.log('Assistant history passed: budgeted history beyond 40 messages, dated 24-hour retention, shared group/pair history, author identity, current actor and cross-chat/PM isolation');

@@ -1,9 +1,14 @@
 import { readAssistantCompletion } from './assistant-stream.mjs';
+import { trimAiHistory, packAiPrompt, aiMessageTokenUpperBound } from './assistant-context.mjs';
 const aiChatUrl = "https://llm.letovo.site/api/chat/completions", aiSttUrl = "https://llm.letovo.site/api/v1/audio/transcriptions";
 const aiModel = "deepseek-v4-flash", aiMaxBytes = 8 * 1024 * 1024;
-export const AI_HISTORY_MESSAGES = 40;
+// School /api/models metadata, checked 2026-11-25. The upstream model's 1M
+// window does not override this gateway's advertised 262144 input-token cap.
+export const AI_INPUT_TOKEN_LIMIT = 262_144;
+export const AI_MAX_OUTPUT_TOKENS = 1200;
+export const AI_HISTORY_STORAGE_BYTES = AI_INPUT_TOKEN_LIMIT-AI_MAX_OUTPUT_TOKENS-4096;
 export const AI_HISTORY_TTL_MS = 24 * 60 * 60_000;
-export const AI_HISTORY_CONTENT_LIMIT = 2000;
+export const AI_HISTORY_CONTENT_LIMIT = 4000;
 
 const aiIntents = new Set(["search", "book", "cancel", "invite", "chat", "reschedule", "repeat", "leave", "list"]), aiAudiences = new Set(["all", "friends"]), aiVisibilities = new Set(["open", "closed"]);
 const aiFormats = new Set(["casual", "competitive"]), aiSkills = new Set(["any", "beginner", "intermediate", "advanced"]);
@@ -82,13 +87,13 @@ function aiValidatePlan(value) {
   if (intent === 'invite' && plan.username == null && plan.inviteeUsername) plan.username = plan.inviteeUsername;
   return plan;
 }
-export async function aiPlan(text, context, history, env, {deadline,onReply} = {}) {
+export async function aiPlan(text, context, history, env, {deadline,onReply,onContext} = {}) {
   if (typeof text !== "string" || !text.trim()) aiFail("Напиши запрос текстом.");
   if (!env?.LETOVO_API_KEY) aiFail("Сервис ассистента не настроен.");
   const currentDate = aiDate(context?.currentDate);
   if (!currentDate) aiFail("Не удалось определить текущую дату.");
   const safeContext = JSON.stringify({ currentDate, currentActor: { id: aiClean(context?.currentActor?.id, 32), name: aiClean(context?.currentActor?.name, 150) }, mine: Array.isArray(context?.mine) ? context.mine.slice(0, 30) : [], recent: Array.isArray(context?.recent) ? context.recent.slice(0, 10).map((game) => ({ id: game?.id, venueId: game?.venueId, date: game?.date, startMinute: game?.startMinute, endMinute: game?.endMinute, visibility: game?.visibility, relation: "mine" })) : [], venues: Array.isArray(context?.venues) ? context.venues.slice(0, 30) : [], pendingTask: context?.pendingTask ?? null, bookingPreferences: context?.profile?.bookingPreferences ?? null, friendCount: context?.friends?.length ?? 0, friends: (Array.isArray(context?.friends) ? context.friends : []).slice(0,100).map(friend => ({name: aiClean(friend.name,100), username: aiClean(friend.username,32)})), replyContext: aiClean(context?.replyContext ?? '', 2000) });
-  const safeHistory = (Array.isArray(history) ? history : []).slice(-AI_HISTORY_MESSAGES).map((item) => {
+  const safeHistory = trimAiHistory(history,AI_HISTORY_STORAGE_BYTES,AI_HISTORY_CONTENT_LIMIT).map((item) => {
     const timestamp = Number.isSafeInteger(item?.createdAt) && item.createdAt > 0
       ? new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Moscow', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit' }).format(item.createdAt) + ' МСК'
       : 'время не указано';
@@ -121,10 +126,14 @@ export async function aiPlan(text, context, history, env, {deadline,onReply} = {
     "Пример: «Перенеси мою игру завтра в 11:00 на пятницу в 18:00» — sourceDate=завтра, sourceStartMinute=660, date=пятница, startMinute=1080. «Повтори последнюю игру в субботу» — источник из recent, date=суббота, startMinute=null.",
     "reply — краткий следующий шаг для пользователя. Если действие не выполнено, не утверждай, что оно выполнено. intent записывай первым полем, reply последним. После reply не добавляй других полей. При intent=chat reply — только публичный ответ, без рассуждений и служебных данных.",
   ].join("\n");
+  const messages=packAiPrompt({system,context:safeContext,text:aiClean(text,4000),history:safeHistory,
+    inputTokenLimit:AI_INPUT_TOKEN_LIMIT,outputTokenLimit:AI_MAX_OUTPUT_TOKENS});
+  try{await onContext?.({inputLimit:AI_INPUT_TOKEN_LIMIT,outputReserve:AI_MAX_OUTPUT_TOKENS,
+    historyMessages:messages.length-3,inputUpperBound:messages.reduce((sum,message)=>sum+aiMessageTokenUpperBound(message),0)});}catch{/* Diagnostics must not block the request. */}
   const response = await fetch(aiChatUrl, {
     method: "POST", redirect: "manual", signal: AbortSignal.timeout(aiRequestBudget(deadline)),
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${env.LETOVO_API_KEY}` },
-    body: JSON.stringify({ model: aiModel, messages: [{ role: "system", content: system }, { role: "system", content: `Context: ${safeContext}` }, ...safeHistory, { role: "user", content: aiClean(text, 4000) }], stream: true, max_tokens: 1200, thinking: {type:"disabled"}, reasoning_effort: "low", response_format: { type: "json_object" } }),
+    body: JSON.stringify({ model: aiModel, messages, stream: true, max_tokens: AI_MAX_OUTPUT_TOKENS, thinking: {type:"disabled"}, reasoning_effort: "low", response_format: { type: "json_object" } }),
   }).catch(() => aiFail("Ассистент временно недоступен."));
   if (!response.ok) aiFail(`Школьный API ответил HTTP ${response.status}.`);
   const raw = await readAssistantCompletion(response,{onReply,validatePrefix:aiValidatePlan});

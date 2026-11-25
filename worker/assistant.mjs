@@ -1,6 +1,7 @@
 import { loadSchoolForecast } from './weather.mjs';
 import { summarizeWeather } from '../public/weather.mjs';
-import { AI_HISTORY_MESSAGES, AI_HISTORY_TTL_MS, AI_HISTORY_CONTENT_LIMIT, aiPlan, aiTranscribe } from './assistant-llm.mjs';
+import { AI_HISTORY_STORAGE_BYTES, AI_HISTORY_TTL_MS, AI_HISTORY_CONTENT_LIMIT, aiPlan, aiTranscribe } from './assistant-llm.mjs';
+import { trimAiHistory } from './assistant-context.mjs';
 import { sharedHistoryScope, historyAuthor, beginSharedHistory, loadSharedHistory, finishSharedHistory } from './assistant-history.mjs';
 import { recordBotAudit, pruneBotAudit } from './bot-audit.mjs';
 import { beginAiDialogue, currentAiDialogue, saveAiDialogue, validAiDialogueChoice, completeAiDialogue, reconcileAiDialogue, resolveAiInvitee, aiInviteeCandidates, dialogueCriteria } from './assistant-dialogue.mjs';
@@ -293,7 +294,7 @@ export async function handleAiUpdate(update, env, services) {
       history = await loadSharedHistory(env, sharedScope, sharedTurnId);
     } else {
       const saved = await aiStatement(env, 'SELECT messages,updated_at FROM ai_history WHERE actor_id=? AND chat_id=?', actorId, String(chatId)).first();
-      if (saved?.updated_at >= Date.now() - AI_HISTORY_TTL_MS) { try { history = JSON.parse(saved.messages).slice(-AI_HISTORY_MESSAGES); } catch { /* Start fresh. */ } }
+      if (saved?.updated_at >= Date.now() - AI_HISTORY_TTL_MS) { try { history = trimAiHistory(JSON.parse(saved.messages),AI_HISTORY_STORAGE_BYTES,AI_HISTORY_CONTENT_LIMIT); } catch { /* Start fresh. */ } }
     }
     stage = 'model';
     await recordBotAudit(env,'context',{historyMessages:history.length,historyAuthors:[...new Set(history.map(item=>item.actorId).filter(Boolean))],
@@ -304,6 +305,7 @@ export async function handleAiUpdate(update, env, services) {
       ? {intent:'list',reply:'Твои игры.'}
       : await aiPlan(text, { ...context, pendingTask:dialogue.task,currentTime: aiClock(Date.now()),
         currentActor: { id: actorId, name: historyAuthor(message.from) } }, history, env, {deadline,
+          onContext:details=>recordBotAudit(env,'context_budget',details),
           onReply:['recipient','choice'].includes(dialogue.task?.phase)?undefined:services.partial});
     await recordBotAudit(env,'plan',{plan,elapsedMs:Math.max(0,Date.now()-requestedAt)});
     if(!await currentAiDialogue(env,dialogue)){await recordBotAudit(env,'superseded',{});return true;}
@@ -320,7 +322,7 @@ export async function handleAiUpdate(update, env, services) {
     history.push({ role: 'user', content: text.slice(0, AI_HISTORY_CONTENT_LIMIT), createdAt: requestedAt },
       { role: 'assistant', content: JSON.stringify(plan).slice(0, AI_HISTORY_CONTENT_LIMIT), createdAt: Date.now() });
     if (!sharedScope) await aiStatement(env, `INSERT INTO ai_history(actor_id,chat_id,messages,updated_at) VALUES(?,?,?,?)
-      ON CONFLICT(actor_id,chat_id) DO UPDATE SET messages=excluded.messages,updated_at=excluded.updated_at`, actorId, String(chatId), JSON.stringify(history.slice(-AI_HISTORY_MESSAGES)), Date.now()).run();
+      ON CONFLICT(actor_id,chat_id) DO UPDATE SET messages=excluded.messages,updated_at=excluded.updated_at`, actorId, String(chatId), JSON.stringify(trimAiHistory(history,AI_HISTORY_STORAGE_BYTES,AI_HISTORY_CONTENT_LIMIT)), Date.now()).run();
     if ((plan.intent === 'chat' || plan.intent === 'search') && /(?:мои|моих|мою)\s+(?:игр|брон)|покажи\s+(?:мои\s+)?(?:игры|брони|бронь)|список\s+(?:моих\s+)?(?:игр|броней)/iu.test(text)) plan.intent = 'list';
     if (plan.intent === 'list') {
       const games = (context.mine ?? []).filter(game => game?.id).sort((a,b) => a.date.localeCompare(b.date) || a.startMinute-b.startMinute).slice(0,6);

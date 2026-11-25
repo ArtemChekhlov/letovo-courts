@@ -1,4 +1,5 @@
-import { AI_HISTORY_MESSAGES, AI_HISTORY_TTL_MS, AI_HISTORY_CONTENT_LIMIT } from './assistant-llm.mjs';
+import { AI_HISTORY_STORAGE_BYTES, AI_HISTORY_TTL_MS, AI_HISTORY_CONTENT_LIMIT } from './assistant-llm.mjs';
+import { trimAiHistory } from './assistant-context.mjs';
 
 const historyStatement = (env, sql, ...values) => env.DB.prepare(sql).bind(...values);
 
@@ -25,28 +26,34 @@ export function historyAuthor(from) {
   return [name, username ? `@${username}` : ''].filter(Boolean).join(' · ') || 'Участник';
 }
 
+async function pruneSharedHistory(env,scope) {
+  await historyStatement(env,`DELETE FROM ai_chat_history WHERE scope=? AND id IN (
+    SELECT id FROM (SELECT id,SUM(length(CAST(coalesce(user_text_full,user_text) AS BLOB))+length(CAST(coalesce(assistant_text,'') AS BLOB))
+      +2*length(CAST(author_name AS BLOB))+512) OVER (ORDER BY coalesce(requested_at,updated_at) DESC,id DESC) budget
+      FROM ai_chat_history WHERE scope=?) WHERE budget>?)`,scope,scope,AI_HISTORY_STORAGE_BYTES).run();
+}
 export async function beginSharedHistory(env, scope, from, text, now) {
   await historyStatement(env, `DELETE FROM ai_chat_history WHERE scope=? AND NOT EXISTS (
     SELECT 1 FROM ai_chat_history recent WHERE recent.scope=? AND recent.updated_at>=?)`, scope, scope, now - AI_HISTORY_TTL_MS).run();
-  const row = await historyStatement(env, `INSERT INTO ai_chat_history(scope,actor_id,author_name,user_text,requested_at,updated_at)
-    VALUES(?,?,?,?,?,?) RETURNING id`, scope, String(from.id), historyAuthor(from), text.slice(0, AI_HISTORY_CONTENT_LIMIT), now, now).first();
-  await historyStatement(env, `DELETE FROM ai_chat_history WHERE scope=? AND id NOT IN (
-    SELECT id FROM ai_chat_history WHERE scope=? ORDER BY coalesce(requested_at,updated_at) DESC,id DESC LIMIT ?)`,
-  scope, scope, AI_HISTORY_MESSAGES / 2).run();
+  const full=text.slice(0,AI_HISTORY_CONTENT_LIMIT).replace(/[\ud800-\udbff]$/,'');
+  const row = await historyStatement(env, `INSERT INTO ai_chat_history(scope,actor_id,author_name,user_text,user_text_full,requested_at,updated_at)
+    VALUES(?,?,?,?,?,?,?) RETURNING id`, scope, String(from.id), historyAuthor(from), full.slice(0,2000).replace(/[\ud800-\udbff]$/,''),full, now, now).first();
+  await pruneSharedHistory(env,scope);
   return row.id;
 }
 
 export async function loadSharedHistory(env, scope, currentId) {
   const { results } = await historyStatement(env, `SELECT * FROM ai_chat_history WHERE scope=? AND id<>?
     ORDER BY coalesce(requested_at,updated_at),id`, scope, currentId).all();
-  return results.flatMap(row => [
-    { role: 'user', content: row.user_text, actorId: row.actor_id, authorName: row.author_name, createdAt: row.requested_at },
+  return trimAiHistory(results.flatMap(row => [
+    { role: 'user', content: row.user_text_full??row.user_text, actorId: row.actor_id, authorName: row.author_name, createdAt: row.requested_at },
     ...(row.assistant_text ? [{ role: 'assistant', content: row.assistant_text,
       actorId: row.actor_id, authorName: row.author_name, createdAt: row.updated_at }] : []),
-  ]).slice(-AI_HISTORY_MESSAGES);
+  ]),AI_HISTORY_STORAGE_BYTES,AI_HISTORY_CONTENT_LIMIT);
 }
 
 export async function finishSharedHistory(env, id, replies, now) {
-  await historyStatement(env, 'UPDATE ai_chat_history SET assistant_text=?,updated_at=? WHERE id=?',
-    replies.join('\n\n').slice(0, AI_HISTORY_CONTENT_LIMIT) || null, now, id).run();
+  const row=await historyStatement(env, 'UPDATE ai_chat_history SET assistant_text=?,updated_at=? WHERE id=? RETURNING scope',
+    replies.join('\n\n').slice(0, AI_HISTORY_CONTENT_LIMIT) || null, now, id).first();
+  if(row)await pruneSharedHistory(env,row.scope);
 }
