@@ -59,9 +59,9 @@ assert.equal((await post('/api/usage', { initData: session(99) })).status, 403);
 assert.equal((await post('/api/usage', { initData: session(42) }, { ...env, USAGE_ADMIN_IDS: '' })).status, 403);
 assert.equal((await post('/api/usage', { initData: session(42), days: 90 })).status, 400);
 
+assert.equal((await post('/api/state', { initData: session(42) }).then(response => response.json())).canViewUsage, true);
 await post('/api/state', { initData: session(42) });
-await post('/api/state', { initData: session(42) });
-await post('/api/state', { initData: session(99) });
+assert.equal((await post('/api/state', { initData: session(99) }).then(response => response.json())).canViewUsage, false);
 assert.equal(sqlite.prepare('SELECT count(*) AS n FROM miniapp_daily_usage').get().n, 2, 'Refresh counts once per user/day');
 sqlite.prepare("UPDATE users SET first_name='Тест',last_name='Игрок' WHERE id='42'").run();
 sqlite.prepare("INSERT INTO miniapp_daily_usage(day,user_id) VALUES(?, '42')").run(yesterday);

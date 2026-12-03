@@ -116,6 +116,7 @@ async function refresh() {
 
 telegram?.ready();
 if (telegram?.initData) {
+  for (const link of document.querySelectorAll('[data-map-link]')) link.href = '/' + location.hash;
   get('controls').hidden = false;
   get('days').addEventListener('change', refresh);
   get('refresh').addEventListener('click', refresh);

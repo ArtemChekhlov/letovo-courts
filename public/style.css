@@ -46,6 +46,8 @@ button:focus-visible,input:focus-visible,a:focus-visible,summary:focus-visible{o
 .mode i,.map-kicker span,.map-footer i,.schedule-key i{width:7px;height:7px;border-radius:50%;background:var(--lime);display:inline-block;flex:none}
 .page{max-width:1512px;margin:auto;padding:25px calc(var(--gutter) + var(--safe-right)) calc(114px + var(--safe-bottom)) calc(var(--gutter) + var(--safe-left))}
 .page-heading{display:flex;justify-content:space-between;align-items:end;gap:14px;margin-bottom:20px}
+#view-settings .page-heading{flex-wrap:wrap;align-items:center}
+#usage-settings{text-decoration:none}
 h1,h2,h3,p{margin:0}
 h1{font:800 clamp(43px,5.2vw,74px)/1.06 var(--head);letter-spacing:-.045em}
 h1 span{color:var(--lime)}

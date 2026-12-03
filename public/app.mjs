@@ -552,6 +552,9 @@ function renderProfilePage() {
 }
 
 function renderSettings() {
+  const usageLink = $('usage-settings');
+  usageLink.hidden = state.canViewUsage !== true;
+  if (!usageLink.hidden) usageLink.href = '/dashboard' + location.hash;
   const profile = state.profile;
   if (!profile) return;
   const mapStyle = $('map-pan').closest('.map-card').dataset.mapStyle ?? 'satellite';

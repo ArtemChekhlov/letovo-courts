@@ -869,6 +869,7 @@ export async function handleApi(request, env, ctx) {
     }
     return reply({
       ...snapshot,
+      canViewUsage: canViewUsage(env, user.id),
       botAvailable: Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_WEBHOOK_SECRET),
       remindersAvailable: Boolean(env.TELEGRAM_BOT_TOKEN && env.REMINDERS_ENABLED === "1"),
     });
