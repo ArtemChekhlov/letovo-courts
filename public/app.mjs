@@ -21,6 +21,7 @@ const venueIcons = Object.fromEntries(VENUES.map((place) => [place.id, place.ico
 const tabNames = ['map', 'mine', 'friends', 'notifications', 'profile', 'settings'];
 const $ = (id) => document.getElementById(id);
 const appDialog = $('dialog');
+const usageDialog = $('usage-dialog');
 const schedule = $('schedule-card');
 let scheduleDrawer = null;
 const sheetBackground = document.querySelectorAll('[data-sheet-background]');
@@ -57,6 +58,9 @@ let invitationLoading = false;
 let pendingInvitationId = invitationFromUrl();
 let previousNotificationCount = null, pendingStreakCelebration = null;
 let streakStorage;
+let usageResources;
+let usagePrefetch;
+let refreshUsageOnOpen;
 try { streakStorage = window.localStorage; } catch {}
 const streakTracker = createStreakTracker({storage:streakStorage,onIncrease:weeks => {
   pendingStreakCelebration = weeks;
@@ -72,7 +76,8 @@ if (!isDemo) {
   telegram?.setHeaderColor?.('#142019');
   telegram?.setBackgroundColor?.('#142019');
   telegram?.BackButton?.onClick(() => {
-    if (appDialog.open) appDialog.close();
+    if (usageDialog.open) usageDialog.close();
+    else if (appDialog.open) appDialog.close();
     else if (document.body.classList.contains('schedule-open')) closeSchedule();
     else setTab('map');
   });
@@ -554,7 +559,10 @@ function renderProfilePage() {
 function renderSettings() {
   const usageLink = $('usage-settings');
   usageLink.hidden = state.canViewUsage !== true;
-  if (!usageLink.hidden) usageLink.href = '/dashboard' + location.hash;
+  if (!usageLink.hidden) {
+    usageLink.href = '/dashboard' + location.hash;
+    preloadUsageDashboard();
+  }
   const profile = state.profile;
   if (!profile) return;
   const mapStyle = $('map-pan').closest('.map-card').dataset.mapStyle ?? 'satellite';
@@ -577,6 +585,75 @@ function renderSettings() {
   </section>
   ${isDemo ? '<a class="action telegram-launch" href="https://t.me/LetovoFitBot?startapp">Открыть в Telegram</a>' : ''}`;
 }
+
+function preloadUsageDashboard() {
+  if (!usageResources) {
+    const readAsset = async path => {
+      const response = await fetch(path, { signal: AbortSignal.timeout?.(12_000) });
+      if (!response.ok) throw new Error('Dashboard asset unavailable');
+      return response.text();
+    };
+    usageResources = Promise.all([import('./dashboard.mjs'), readAsset('/dashboard.html'), readAsset('/dashboard.css')]);
+    usageResources.catch(() => { usageResources = undefined; });
+  }
+  if (!refreshUsageOnOpen && (!usagePrefetch || Date.now() - usagePrefetch.started > 45_000)) {
+    const response = fetch('/api/usage', {
+      method: 'POST', signal: AbortSignal.timeout?.(12_000),
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ initData: telegram.initData, days: 7 }),
+    });
+    response.catch(() => {});
+    usagePrefetch = { started: Date.now(), response };
+  }
+}
+
+async function openUsageDashboard() {
+  if (usageDialog.open || state.canViewUsage !== true) return;
+  usageDialog.showModal();
+  resetBackButton();
+  if (refreshUsageOnOpen) { refreshUsageOnOpen(); return; }
+  $('usage-loading-text').textContent = 'Загружаем статистику…';
+  $('usage-fallback').hidden = true;
+  preloadUsageDashboard();
+  try {
+    const [{ mountUsageDashboard }, markup, css] = await usageResources;
+    if (!usageDialog.open || refreshUsageOnOpen) return;
+    const page = new DOMParser().parseFromString(markup, 'text/html');
+    const content = $('usage-content');
+    const header = page.querySelector('header.bar');
+    const main = page.querySelector('main#dashboard');
+    if (!header || !main) throw new Error('Dashboard markup unavailable');
+    const shadow = content.shadowRoot ?? content.attachShadow({ mode: 'open' });
+    const style = document.createElement('style');
+    style.textContent = css;
+    shadow.replaceChildren(style, header, main);
+    for (const link of shadow.querySelectorAll('[data-map-link]')) {
+      link.href = '#usage-settings';
+      link.addEventListener('click', event => { event.preventDefault(); usageDialog.close(); });
+    }
+    const back = shadow.querySelector('.map-link');
+    back.textContent = 'К настройкам';
+    shadow.querySelector('.brand').setAttribute('aria-label', 'Letovo.Fit, настройки');
+    refreshUsageOnOpen = mountUsageDashboard(shadow, { initData: telegram.initData, initialResponse: usagePrefetch?.response });
+    usagePrefetch = undefined;
+    content.hidden = false;
+    $('usage-loading').hidden = true;
+    back.focus({ preventScroll: true });
+  } catch {
+    $('usage-loading-text').textContent = 'Не удалось загрузить панель.';
+    const fallback = $('usage-fallback');
+    fallback.href = $('usage-settings').href;
+    fallback.hidden = false;
+  }
+}
+
+$('usage-settings').addEventListener('click', event => {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  void openUsageDashboard();
+});
+$('usage-close').addEventListener('click', () => usageDialog.close());
+usageDialog.addEventListener('close', resetBackButton);
 
 function sportsSkillsPanel() {
   const skills = sportsSkills(state.profile?.sportsSkills);
@@ -797,7 +874,7 @@ function message(value) {
 function resetBackButton() {
   if (isDemo) return;
   const back = telegram?.BackButton;
-  if (appDialog.open || document.body.classList.contains('schedule-open') || tab !== 'map') back?.show();
+  if (usageDialog.open || appDialog.open || document.body.classList.contains('schedule-open') || tab !== 'map') back?.show();
   else back?.hide();
 }
 

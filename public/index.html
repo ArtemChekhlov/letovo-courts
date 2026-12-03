@@ -121,6 +121,14 @@
   <dialog id="dialog" aria-labelledby="dialog-title">
     <div class="dialog-content" id="dialog-content"></div>
   </dialog>
+  <dialog id="usage-dialog" aria-label="Статистика">
+    <div id="usage-loading" class="panel">
+      <p id="usage-loading-text" role="status">Загружаем статистику…</p>
+      <button id="usage-close" class="secondary" type="button">К настройкам</button>
+      <a id="usage-fallback" class="secondary" href="/dashboard" hidden>Открыть панель</a>
+    </div>
+    <div id="usage-content" hidden></div>
+  </dialog>
   <div id="streak-celebration" class="streak-celebration" role="status" aria-live="polite" hidden><span class="icon" aria-hidden="true">local_fire_department</span><span><small>Серия выросла!</small><strong id="streak-celebration-value"></strong></span></div>
   <div class="toast" id="toast" role="status" hidden></div>
   <noscript>Для работы карты и расписания включи JavaScript.</noscript>

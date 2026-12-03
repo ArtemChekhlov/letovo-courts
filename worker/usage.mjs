@@ -17,7 +17,7 @@ export async function readUsageDashboard(db, days, now) {
   const from = moveDate(through, 1 - days);
   const start = timeAt(from, 0);
   const end = timeAt(moveDate(through, 1), 0);
-  const [summary, app, bookings, bot, venues, outcomes] = await db.batch([
+  const [summary, app, bookings, bot] = await db.batch([
     db.prepare(`SELECT
       (SELECT count(*) FROM users WHERE first_name <> '' AND last_name <> '') AS profiles,
       (SELECT count(DISTINCT user_id) FROM miniapp_daily_usage WHERE day BETWEEN ? AND ?) AS miniapp,
@@ -28,37 +28,51 @@ export async function readUsageDashboard(db, days, now) {
       )) AS active`).bind(from, through, from, through, start, end),
     db.prepare('SELECT day, count(*) AS total FROM miniapp_daily_usage WHERE day BETWEEN ? AND ? GROUP BY day')
       .bind(from, through),
-    db.prepare('SELECT date AS day, count(*) AS total FROM bookings WHERE date BETWEEN ? AND ? GROUP BY date')
+    db.prepare(`SELECT b.date AS day, b.venue_id, count(*) AS total, sum(b.end_minute - b.start_minute) AS minutes,
+      sum(EXISTS (SELECT 1 FROM attendance a WHERE a.booking_id = b.id)) AS played
+      FROM bookings b WHERE b.date BETWEEN ? AND ? GROUP BY b.date, b.venue_id`)
       .bind(from, through),
-    db.prepare(`SELECT date(started_at / 1000, 'unixepoch', '+3 hours') AS day, count(*) AS total
+    db.prepare(`SELECT date(started_at / 1000, 'unixepoch', '+3 hours') AS day, count(*) AS total,
+      count(CASE WHEN outcome = 'completed' THEN 1 END) AS completed,
+      count(CASE WHEN ${usageBotErrors} THEN 1 END) AS errors,
+      count(CASE WHEN outcome = 'completed' THEN elapsed_ms END) AS timed,
+      sum(CASE WHEN outcome = 'completed' THEN elapsed_ms END) AS elapsed
       FROM bot_interactions WHERE started_at >= ? AND started_at < ? AND ${usageBotFilter} GROUP BY day`)
       .bind(start, end),
-    db.prepare(`SELECT b.venue_id, count(*) AS total, sum(b.end_minute - b.start_minute) AS minutes,
-      sum(EXISTS (SELECT 1 FROM attendance a WHERE a.booking_id = b.id)) AS played
-      FROM bookings b WHERE b.date BETWEEN ? AND ? GROUP BY b.venue_id ORDER BY total DESC, minutes DESC, b.venue_id`)
-      .bind(from, through),
-    db.prepare(`SELECT count(*) AS total, count(CASE WHEN outcome = 'completed' THEN 1 END) AS completed,
-      count(CASE WHEN ${usageBotErrors} THEN 1 END) AS errors,
-      round(avg(CASE WHEN outcome = 'completed' THEN elapsed_ms END)) AS averageMs
-      FROM bot_interactions WHERE started_at >= ? AND started_at < ? AND ${usageBotFilter}`).bind(start, end),
   ]);
 
-  const [appByDay, bookingsByDay, botByDay] = [app, bookings, bot]
+  const [appByDay, botByDay] = [app, bot]
     .map(query => new Map(query.results.map(row => [row.day, row.total])));
+  const bookingsByDay = new Map();
+  const bookingsByVenue = new Map();
+  for (const row of bookings.results) {
+    bookingsByDay.set(row.day, (bookingsByDay.get(row.day) ?? 0) + row.total);
+    const venue = bookingsByVenue.get(row.venue_id) ?? { total: 0, minutes: 0, played: 0 };
+    venue.total += row.total;
+    venue.minutes += row.minutes;
+    venue.played += row.played;
+    bookingsByVenue.set(row.venue_id, venue);
+  }
   const series = Array.from({ length: days }, (_, index) => {
     const date = moveDate(from, index);
     return { date, miniapp: appByDay.get(date) ?? 0, bookings: bookingsByDay.get(date) ?? 0, bot: botByDay.get(date) ?? 0 };
   });
-  const places = venues.results.map(row => ({
-    name: VENUES.find(venue => venue.id === row.venue_id)?.name ?? 'Архивная площадка',
-    total: row.total,
-    minutes: row.minutes,
-    played: row.played,
-  }));
+  const places = [...bookingsByVenue]
+    .sort(([idA, a], [idB, b]) => b.total - a.total || b.minutes - a.minutes || idA.localeCompare(idB))
+    .map(([id, venue]) => ({ ...venue, name: VENUES.find(place => place.id === id)?.name ?? 'Архивная площадка' }));
+
+  let total = 0, completed = 0, errors = 0, elapsed = 0, timed = 0;
+  for (const day of bot.results) {
+    total += day.total;
+    completed += day.completed;
+    errors += day.errors;
+    elapsed += day.elapsed ?? 0;
+    timed += day.timed;
+  }
 
   return {
     from, through, updatedAt: now, series, places,
     totals: { ...summary.results[0], bookings: places.reduce((sum, place) => sum + place.total, 0) },
-    bot: outcomes.results[0],
+    bot: { total, completed, errors, averageMs: timed ? Math.round(elapsed / timed) : null },
   };
 }

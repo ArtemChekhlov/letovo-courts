@@ -8,9 +8,10 @@
   <title>Статистика · Letovo.Fit</title>
   <link rel="icon" href="/brand/letovofit-avatar.png">
   <link rel="stylesheet" href="/dashboard.css">
-  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+  <link rel="modulepreload" href="/dashboard.mjs">
+  <script defer src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
-<body>
+<body data-dashboard-page>
   <header class="bar">
     <div class="frame bar-inner">
       <a class="brand" href="/" data-map-link aria-label="Letovo.Fit, карта кампуса">
