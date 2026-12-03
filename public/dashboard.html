@@ -1,0 +1,83 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#142019">
+  <meta name="robots" content="noindex">
+  <title>Статистика · Letovo.Fit</title>
+  <link rel="icon" href="/brand/letovofit-avatar.png">
+  <link rel="stylesheet" href="/dashboard.css">
+  <script src="https://telegram.org/js/telegram-web-app.js"></script>
+</head>
+<body>
+  <header class="bar">
+    <div class="frame bar-inner">
+      <a class="brand" href="/" aria-label="Letovo.Fit, карта кампуса">
+        <img src="/brand/letovofit-avatar.png" width="34" height="34" alt="">
+        <span>Letovo<span class="accent">.Fit</span></span>
+      </a>
+      <a class="map-link" href="/">К карте</a>
+    </div>
+  </header>
+  <main class="frame" id="dashboard">
+    <div class="heading">
+      <div><h1>Статистика</h1><p id="range">Использование Letovo.Fit</p></div>
+      <div class="controls" id="controls" hidden>
+        <label for="days">Период</label>
+        <select id="days"><option value="7">7 дней</option><option value="14">14 дней</option><option value="30">30 дней</option></select>
+        <button type="button" id="refresh">Обновить</button>
+      </div>
+    </div>
+    <div class="notice" id="status" role="status">
+      <p id="status-text">Загружаем статистику…</p>
+      <a class="primary" id="open-in-telegram" href="https://t.me/LetovoFitBot?startapp=usage" hidden>Открыть в Telegram</a>
+    </div>
+    <div id="report" hidden>
+      <dl class="metrics">
+        <div><dt>Активные пользователи</dt><dd id="active">—</dd><small>Mini App и бот за период</small></div>
+        <div><dt>Брони в расписании</dt><dd id="bookings">—</dd><small id="played">—</small></div>
+        <div><dt>Запросы к боту</dt><dd id="messages">—</dd><small>Личные и общие чаты</small></div>
+        <div><dt>Заполненные профили</dt><dd id="profiles">—</dd><small>За всё время</small></div>
+      </dl>
+      <section class="panel" aria-labelledby="activity-title">
+        <div class="panel-heading">
+          <h2 id="activity-title">По дням</h2>
+          <div class="segments" role="group" aria-label="Показатель графика">
+            <button data-metric="bookings" type="button" aria-pressed="true">Брони</button>
+            <button data-metric="miniapp" type="button" aria-pressed="false">Mini App</button>
+            <button data-metric="bot" type="button" aria-pressed="false">Бот</button>
+          </div>
+        </div>
+        <div class="chart" id="chart" aria-hidden="true"></div>
+        <p class="muted chart-note" id="chart-note"></p>
+        <details>
+          <summary>Данные по дням</summary>
+          <table>
+            <thead><tr><th scope="col">Дата</th><th scope="col">Брони</th><th scope="col">Mini App</th><th scope="col">Бот</th></tr></thead>
+            <tbody id="daily-table"></tbody>
+          </table>
+        </details>
+      </section>
+      <div class="details-grid">
+        <section class="panel" aria-labelledby="venue-title">
+          <h2 id="venue-title">Популярные площадки</h2>
+          <p class="muted" id="no-venues" hidden>За этот период в расписании нет броней.</p>
+          <ol class="venues" id="venues"></ol>
+        </section>
+        <section class="panel" aria-labelledby="bot-title">
+          <h2 id="bot-title">Работа бота</h2>
+          <dl class="bot-metrics">
+            <div><dt>Обработано</dt><dd id="completed">—</dd></div>
+            <div><dt>Ошибки и прерывания</dt><dd id="errors">—</dd></div>
+            <div><dt>Другие статусы</dt><dd id="other">—</dd></div>
+            <div><dt>Среднее время ответа</dt><dd id="average">—</dd></div>
+          </dl>
+        </section>
+      </div>
+      <footer id="updated"></footer>
+    </div>
+  </main>
+  <script type="module" src="/dashboard.mjs"></script>
+</body>
+</html>

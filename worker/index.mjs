@@ -162,7 +162,7 @@ function serveAsset(pathname, assets, method) {
 export function makeWorker(assets) {
   return {
     fetch(request, env, ctx) {
-      const { pathname } = new URL(request.url);
+      const { pathname, searchParams } = new URL(request.url);
       if (pathname === '/api/weather') return handleWeatherRequest(request);
       if (pathname === '/api/telegram') return telegramWebhook(request, env, ctx);
       if (pathname === '/api/reminders') return runReminders(request, env);
@@ -170,7 +170,8 @@ export function makeWorker(assets) {
       if (request.method !== 'GET' && request.method !== 'HEAD') {
         return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } });
       }
-      return serveAsset(pathname, assets, request.method);
+      const dashboard = pathname === '/dashboard' || (pathname === '/' && searchParams.get('tgWebAppStartParam') === 'usage');
+      return serveAsset(dashboard ? '/dashboard.html' : pathname, assets, request.method);
     },
     scheduled(event, env, ctx) {
       ctx.waitUntil(sendReminders(env, event.scheduledTime));

@@ -512,6 +512,7 @@ export async function runAiGroupSuggestions(env, services, now = Date.now()) {
     aiStatement(env, 'DELETE FROM ai_proposals WHERE expires_at<?', now - 86_400_000),
     aiStatement(env, 'DELETE FROM ai_requests WHERE created_at<?', now - 300_000),
     aiStatement(env, 'DELETE FROM ai_history WHERE updated_at<?', now - AI_HISTORY_TTL_MS),
+    aiStatement(env, "DELETE FROM miniapp_daily_usage WHERE day < date(? / 1000, 'unixepoch', '+3 hours', '-89 days')", now),
     aiStatement(env, 'DELETE FROM ai_dialogue_tasks WHERE updated_at<?', now - AI_HISTORY_TTL_MS),
     aiStatement(env, 'DELETE FROM ai_guest_messages WHERE expires_at<?', now),
     aiStatement(env, 'DELETE FROM ai_guest_requests WHERE created_at<?', now - 86_400_000),

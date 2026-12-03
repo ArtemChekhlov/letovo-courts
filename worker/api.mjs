@@ -1,5 +1,6 @@
 import { ACHIEVEMENTS, BOOKING_EXTENSION_MINUTES, CLOSE_MINUTE, MAX_VENUE_WATCHES, MINUTE_MS, OPEN_MINUTE, TEAMS, VENUES, GAME_FORMATS, SKILL_LEVELS, skillLevelName, sportsSkills, achievementStats, pairStreak, bookingDurationLimit, bookingPreferences, findWatchWindow, isDateKey, moveDate, sportsProgress, timeAt, today, weekStart, weeklyStreak } from "../public/domain.mjs";
 import { auditBotServices, recordBotDelivery } from './bot-audit.mjs';
+import { canViewUsage, readUsageDashboard, recordMiniAppUsage } from './usage.mjs';
 
 const encoder = new TextEncoder();
 const telegramPublicKey = "e7bf03a2fa4602af4580703d88dda5bb59f32ed8b02a56c187fe7d34caed242d";
@@ -805,7 +806,7 @@ function bookingConflictMessage(error) {
 export async function handleApi(request, env, ctx) {
   try {
     const path = new URL(request.url).pathname;
-    if (!["/api/state", "/api/action", "/api/profile", "/api/booking", "/api/watch"].includes(path)) throw new RequestError(404, "Такого адреса нет.");
+    if (!["/api/state", "/api/action", "/api/profile", "/api/booking", "/api/watch", "/api/usage"].includes(path)) throw new RequestError(404, "Такого адреса нет.");
     if (request.method !== "POST") throw new RequestError(405, "Этот запрос должен быть POST.");
     if (!env.DB || !(env.TELEGRAM_BOT_TOKEN || env.TELEGRAM_BOT_ID)) {
       throw new RequestError(503, "Подключение к Telegram ещё не настроено.");
@@ -815,6 +816,12 @@ export async function handleApi(request, env, ctx) {
     const now = Date.now();
     const user = await authenticateTelegram(body.initData, env, now);
     if (!user) throw new RequestError(401, "Открой приложение заново через Telegram.");
+    if (path === "/api/usage") {
+      if (!canViewUsage(env, user.id)) throw new RequestError(403, "Статистика доступна команде Letovo.Fit.");
+      const days = body.days ?? 7;
+      if (![7, 14, 30].includes(days)) throw new RequestError(400, "Выбери период от 7 до 30 дней.");
+      return reply(await readUsageDashboard(env.DB, days, now));
+    }
     const current = today(now);
     const date = body.date ?? current;
     if (!isDateKey(date) || date > moveDate(current, 14)) throw new RequestError(400, "Выбери доступную дату.");
@@ -854,8 +861,14 @@ export async function handleApi(request, env, ctx) {
       }
       await refreshGameCards(env,now);
     }
+    const snapshot = await state(env.DB, user.id, date, now);
+    if (path === "/api/state") {
+      const usage = recordMiniAppUsage(env.DB, current, user.id).catch(error => console.warn('Mini App usage write failed', error?.name));
+      if (typeof ctx?.waitUntil === 'function') ctx.waitUntil(usage);
+      else await usage;
+    }
     return reply({
-      ...await state(env.DB, user.id, date, now),
+      ...snapshot,
       botAvailable: Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_WEBHOOK_SECRET),
       remindersAvailable: Boolean(env.TELEGRAM_BOT_TOKEN && env.REMINDERS_ENABLED === "1"),
     });
