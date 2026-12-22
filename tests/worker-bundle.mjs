@@ -9,6 +9,7 @@ const root = new URL('../', import.meta.url);
 const negativeRoot = mkdtempSync(join(tmpdir(), 'letovo-bundle-'));
 try {
   mkdirSync(join(negativeRoot, 'scripts'));
+  symlinkSync(fileURLToPath(new URL('scripts/assets.mjs', root)), join(negativeRoot, 'scripts/assets.mjs'));
   for (const name of ['public', 'worker', 'migrations', '.openai']) {
     symlinkSync(fileURLToPath(new URL(name, root)), join(negativeRoot, name), 'dir');
   }

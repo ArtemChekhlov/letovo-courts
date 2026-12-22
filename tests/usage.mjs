@@ -86,6 +86,18 @@ assert.equal(report.series.at(-1).miniapp, 2);
 assert.equal(report.places[0].minutes, 60);
 assert.ok(!JSON.stringify(report).includes('PRIVATE_MESSAGE'));
 assert.equal((await post('/api/usage', { initData: session(43), days: 30 }).then(response => response.json())).bot.total, 3);
+assert.deepEqual(report.service, { mode: 'send', reminders: false });
+assert.deepEqual(report.diagnostics, { delivery: 0, interrupted: 0, slow: 0, timed: 1, processing: 0, unanswered: 0, latest: firstTimestamp + 1 });
+logged('slow', 'message', '42', firstTimestamp + 3, 'completed', 30_001);
+logged('boundary', 'message', '42', firstTimestamp + 4, 'completed', 30_000);
+for (const outcome of ['delivery_error','interrupted','processing','no_reply']) logged(outcome, 'message', '42', firstTimestamp + 5, outcome);
+const details = await (await post('/api/usage', { initData: session(43) },
+  { ...env, TELEGRAM_MODE: 'polling', REMINDERS_ENABLED: '1' })).json();
+assert.deepEqual(details.service, { mode: 'polling', reminders: true });
+assert.deepEqual(details.diagnostics, { delivery: 1, interrupted: 1, slow: 1, timed: 3, processing: 1, unanswered: 1, latest: firstTimestamp + 5 });
+assert.equal(details.bot.errors, 3);
+assert.ok(!JSON.stringify(details).includes('PRIVATE_MESSAGE'));
+assert.ok(!JSON.stringify(details).includes('usage_fixture'));
 assert.equal(sqlite.prepare("SELECT count(*) AS n FROM users WHERE id='43'").get().n, 0, 'Dashboard reads do not create accounts');
 sqlite.close();
 console.log('Usage dashboard passed: Telegram allowlist, no-store aggregates, launch route, Moscow dates and unique daily visitors');

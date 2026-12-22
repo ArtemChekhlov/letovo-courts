@@ -157,7 +157,7 @@ export async function aiTranscribe(voice, env, telegram, {deadline} = {}) {
   aiRequestBudget(deadline);
   const info = await telegram("getFile", { file_id: voice.file_id }), filePath = info?.result?.file_path;
   if (!info?.ok || typeof filePath !== "string" || !filePath || filePath.length > 500 || filePath.startsWith("/") || filePath.includes("..") || !/^[A-Za-z0-9_./-]+$/.test(filePath)) aiFail("Не удалось получить голосовое сообщение.");
-  const fileResponse = await fetch(`https://api.telegram.org/file/bot${env.TELEGRAM_BOT_TOKEN}/${filePath}`, { redirect: "manual", signal: AbortSignal.timeout(aiRequestBudget(deadline)) }).catch(() => aiFail("Не удалось скачать голосовое сообщение."));
+  const fileResponse = await (env.TELEGRAM_FETCH ?? fetch)(`https://api.telegram.org/file/bot${env.TELEGRAM_BOT_TOKEN}/${filePath}`, { redirect: "manual", signal: AbortSignal.timeout(aiRequestBudget(deadline)) }).catch(() => aiFail("Не удалось скачать голосовое сообщение."));
   if (!fileResponse.ok) aiFail("Не удалось скачать голосовое сообщение.");
   const declared = Number(fileResponse.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > aiMaxBytes) aiFail("Голосовое сообщение больше 8 МБ.");

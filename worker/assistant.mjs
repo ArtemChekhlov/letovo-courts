@@ -497,7 +497,7 @@ export async function handleAiUpdate(update, env, services) {
 
 export async function runAiGroupSuggestions(env, services, now = Date.now()) {
   if (!env.DB || !env.TELEGRAM_BOT_TOKEN) return;
-  await pruneBotAudit(env,now);
+  await pruneAssistantData(env, now);
   const day = aiDay(now), [hours, minutes] = aiClock(now).split(':').map(Number), minute = hours * 60 + minutes;
   const { results } = await aiStatement(env, `UPDATE ai_groups SET last_date=? WHERE chat_id IN (SELECT chat_id FROM ai_groups WHERE active=1 AND minute<=? AND minute>? AND (last_date IS NULL OR last_date<>?) ORDER BY minute,chat_id LIMIT 10)
     RETURNING chat_id,owner_id`, day, minute, minute - 5, day).all();
@@ -507,6 +507,13 @@ export async function runAiGroupSuggestions(env, services, now = Date.now()) {
       if (options.length) await aiOffer(env, services, group.owner_id, group.chat_id, options, 'Есть свободное время для игры. Организатор может выбрать площадку; другим игрокам достаточно написать /play.');
     } catch { /* Do not repeat an uncertain group send. */ }
   }
+}
+
+// The school runtime also expires stored conversations when messaging is off.
+// This function has no network side effects.
+export async function pruneAssistantData(env, now = Date.now()) {
+  if (!env.DB) return;
+  await pruneBotAudit(env, now);
   await env.DB.batch([
     aiStatement(env, 'DELETE FROM ai_updates WHERE created_at<?', now - 7 * 86_400_000),
     aiStatement(env, 'DELETE FROM ai_proposals WHERE expires_at<?', now - 86_400_000),

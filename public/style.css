@@ -64,7 +64,7 @@ h1 span{color:var(--lime)}
 .map-viewport.is-overview{height:var(--map-frame-height,clamp(320px,32vw,470px));aspect-ratio:auto}
 .map-viewport:focus-visible{outline-offset:-3px;outline-color:#285c39}
 .map-viewport.is-dragging{cursor:grabbing;user-select:none}
-.map-pan{position:relative;width:max(180.556%,var(--map-width,1553px));aspect-ratio:832/588;flex:none}
+.map-pan{position:relative;width:max(100%,var(--map-width,1553px));aspect-ratio:832/588;flex:none}
 #campus{position:absolute;inset:0;display:block;width:100%;height:100%;pointer-events:none}
 .pins{position:absolute;inset:0}
 .map-landmark{position:absolute;transform:translate(-50%,-50%);color:#304b39;font:650 14px/1.2 var(--font);text-shadow:0 1px 3px #f7fff3,0 -1px 3px #f7fff3;pointer-events:none;white-space:nowrap}
@@ -81,13 +81,17 @@ h1 span{color:var(--lime)}
 .pin[data-venue="tennis-1"] .pin-name{left:8px;transform:translateX(-75%)}
 .pin[data-venue="workout-1"] .pin-name{top:auto;bottom:44px}
 .pin[data-venue="workout-2"] .pin-name{left:34px;transform:translateX(-80%)}
-.pin[data-venue="volleyball"] .pin-name{left:2px;transform:translateX(-80%)}
-.map-pan.is-overview .pin-name{display:none}
-.map-pan.is-overview .pin{width:5.5%;min-width:14px;max-width:26px;height:auto;aspect-ratio:1}
-.map-pan.is-overview .pin-icon{width:100%;height:100%;border-width:1.5px}
-.map-pan.is-overview .pin-icon .icon{font-size:12px}
+.pin[data-venue="volleyball"] .pin-name{top:54px;transform:translateX(-64%)}
+.map-pan.is-overview .pin-name,.map-pan.is-short .pin-name{display:none}
+.map-pan.is-overview .pin{width:38px;height:38px;transform:translate(calc(-50% + var(--pin-dx)),calc(-50% + var(--pin-dy)))}
+.map-pan.is-overview .pin-icon{position:relative;width:31px;height:31px;border-width:2px}
+.map-pan.is-overview .pin-icon .icon{font-size:19px}
+.pin.has-leader::before,.pin.has-leader::after{content:'';position:absolute;pointer-events:none;background:#fff;box-shadow:0 1px 3px #101d18aa}
+.pin.has-leader::before{left:50%;top:calc(50% - 1px);height:2px;width:var(--pin-line);transform-origin:left center;transform:rotate(var(--pin-angle))}
+.pin.has-leader::after{left:calc(50% - var(--pin-dx) - 3px);top:calc(50% - var(--pin-dy) - 3px);width:6px;height:6px;border:1px solid white;border-radius:50%;background:var(--court-color)}
 .map-pan.is-overview .pin.is-selected .pin-icon{outline-width:2px;outline-offset:1px}
 .map-pan.is-overview .map-landmark{font-size:12px}
+@media(max-width:375px){.map-pan.is-overview .map-landmark{font-size:11px;line-height:1.05;text-align:center;width:54px;white-space:normal}}
 .schedule-card{--focus:#2f6342;background:var(--paper);color:var(--ink);color-scheme:light;border-radius:24px;padding:16px 17px 13px;min-width:0;display:flex;flex-direction:column;box-shadow:0 10px 36px #111a1330;max-height:660px}
 .drawer-handle,.close-schedule,.drawer-backdrop{display:none}
 .schedule-head .close-schedule{display:none}
@@ -505,30 +509,16 @@ dialog::backdrop{background:#0c180fc2}
 .dt-date-description{font-size:14px;font-weight:650;color:#536c58;min-height:20px}
 .dt-time{display:flex;align-items:center;border:1px solid #a3b69c;border-radius:13px;background:#fff;overflow:hidden;min-width:0}
 .dt-time .dt-button{border:0;border-radius:0;padding:4px;width:38px;min-height:50px;font-size:22px;background:#eef3e9}
-.dt-time input,.booking-time-form .dt-time input,.game-search__form .dt-time input{min-width:0;width:100%;flex:1;border:0;border-radius:0;min-height:50px;padding:6px 4px;background:transparent;color:#203c2b;font:800 20px/1.2 var(--head);text-align:center;font-variant-numeric:tabular-nums}
+.dt-time input,.booking-time-form .dt-time input{min-width:0;width:100%;flex:1;border:0;border-radius:0;min-height:50px;padding:6px 4px;background:transparent;color:#203c2b;font:800 20px/1.2 var(--head);text-align:center;font-variant-numeric:tabular-nums}
 .dt-time:focus-within{outline:2px solid #61864c;outline-offset:2px}
 .dt-interval{display:block;padding:11px 12px;border-radius:11px;background:#e4edda;color:#304e35;font-size:14px;font-weight:750;font-variant-numeric:tabular-nums}
 .dt-interval.is-invalid{color:#9a3d24;background:#fff0e6}
-.game-search__body .dt-interval{margin-top:12px}
-.game-search__body .dt-durations{margin-top:8px}
-.game-search .dt-button{background:#304635;border-color:#526950;color:#e4eedc}
-.game-search .dt-button[aria-pressed=true]{background:var(--lime);color:#243820;border-color:var(--lime)}
-.game-search .dt-date-description{color:#c2d3bd}
-.game-search .dt-time{border-color:#526950;background:#14251b}
-.game-search .dt-time input{color:#edf5e8;color-scheme:dark}
-.game-search .dt-time .dt-button{background:#304635}
-.game-search .dt-interval{background:#304635;color:#d8ebcc}
 .schedule-calendar{position:relative;display:grid;place-items:center;width:44px;height:44px;border-radius:12px;background:#e3ebdc;color:#36523d;flex:none}
 .schedule-calendar input{position:absolute;inset:0;width:100%;height:100%;opacity:0;cursor:pointer;color-scheme:light}
 .schedule-calendar input::-webkit-calendar-picker-indicator{position:absolute;inset:0;width:100%;height:100%;cursor:pointer}
 .schedule-calendar:focus-within{outline:3px solid #426b42;outline-offset:2px}
-@media(max-width:440px){.time-fields{gap:8px}.dt-time input,.booking-time-form .dt-time input,.game-search__form .dt-time input{font-size:18px}.dt-time .dt-button{width:29px;min-width:29px}.dt-days .dt-button{min-height:40px;padding:8px 10px;font-size:13px}}
+@media(max-width:440px){.time-fields{gap:8px}.dt-time input,.booking-time-form .dt-time input{font-size:18px}.dt-time .dt-button{width:29px;min-width:29px}.dt-days .dt-button{min-height:40px;padding:8px 10px;font-size:13px}}
 .duration-presets>.secondary{white-space:nowrap;padding:9px 8px;font-size:14px}
-.game-search__form{grid-template-columns:repeat(4,minmax(0,1fr));align-items:start}
-.game-search__form>label:has(input[type=date]),.game-search__form>label:has(select){grid-column:span 2}
-.game-search__form>.dt-interval,.game-search__form>.dt-durations,.game-search__form>button[type=submit]{grid-column:1/-1}
-.game-search__form>.dt-interval{margin-top:0}
-@media(max-width:760px){.game-search__form{grid-template-columns:repeat(2,minmax(0,1fr))}}
 
 .schedule-drag-area{display:contents}
 @media(max-width:760px){

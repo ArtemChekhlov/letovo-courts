@@ -1,0 +1,25 @@
+[Unit]
+Description=Letovo.Fit
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=letovo-fit
+Group=letovo-fit
+WorkingDirectory=/opt/letovo-fit
+StateDirectory=letovo-fit
+StateDirectoryMode=0700
+EnvironmentFile=/etc/letovo-fit/courts.env
+ExecStart=/usr/bin/node /opt/letovo-fit/server/cli.mjs start
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=180
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+
+[Install]
+WantedBy=multi-user.target

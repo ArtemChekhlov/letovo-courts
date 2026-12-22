@@ -8,6 +8,14 @@ const now = timeAt(date, 600);
 const game = (id, extra = {}) => ({ id, date, startMinute: 660, endMinute: 720,
   venueId: 'tennis-1', visibility: 'open', relation: 'mine', ...extra });
 assert.deepEqual(pendingNotifications({}, now), []);
+const watch = { id: 'free', venueId: 'tennis-1', date, startMinute: 540, endMinute: 900, status: 'notified',
+  offer: { startMinute: 645, endMinute: 695 } };
+const waiting = { watches: [watch, watch, { ...watch, id: 'active', status: 'active' }] };
+assert.deepEqual(pendingNotifications(waiting, now).map(item => item.key), ['watch:free']);
+assert.equal(pendingNotifications(waiting, now)[0].offer.startMinute, 645);
+assert.deepEqual(pendingNotifications(waiting, timeAt(date, 645)), []);
+assert.deepEqual(pendingNotifications({ ...waiting, mine: [game('own', { venueId: 'stadium', myConfirmation: 'yes' })] }, now), []);
+assert.deepEqual(pendingNotifications({ ...waiting, bookings: [game('taken')] }, now), []);
 const offer = game('offer', { relation: 'friend', myWaitlist: { status: 'offered', expiresAt: now + 60_000 } });
 const boundary = {
   requests: [game('started', { startMinute: 600 }), game('resolved', { status: 'declined' }), game('pending')],

@@ -75,6 +75,13 @@ export function bookingPreferences(value) {
 }
 
 export function findWatchWindow(watch, bookings, commitments = [], now = Date.now()) {
+  const option = freePeriods(watch, bookings, commitments, now).next().value;
+  return option ? { startMinute: option.startMinute, endMinute: option.endMinute } : null;
+}
+
+// Search, booking suggestions and alerts share personal conflicts, opening
+// hours and adjacent-booking rules. Yield one usable start per gap.
+export function* freePeriods(watch, bookings, commitments = [], now = Date.now()) {
   const { venueId, date, startMinute, endMinute, minDuration } = watch;
   if (!VENUES.some((venue) => venue.id === venueId) || !isDateKey(date)
     || !Number.isInteger(minDuration) || minDuration < 1 || minDuration > bookingDurationLimit(venueId)) return null;
@@ -93,18 +100,19 @@ export function findWatchWindow(watch, bookings, commitments = [], now = Date.no
           left = Math.min(left, neighbor.startMinute); right = Math.max(right, neighbor.endMinute);
         }
       }
-      if (right - left <= bookingDurationLimit(venueId)) return { startMinute: candidate, endMinute: candidate + minDuration };
+      if (right - left <= bookingDurationLimit(venueId)) return { startMinute: candidate, endMinute: candidate + minDuration, freeEnd: until };
     }
     return null;
   }
   let cursor = earliest;
   for (const block of blocks) {
     const found = fit(cursor, Math.min(block.startMinute, latest));
-    if (found) return found;
+    if (found) yield found;
     cursor = Math.max(cursor, block.endMinute);
     if (cursor >= latest) return null;
   }
-  return fit(cursor, latest);
+  const final = fit(cursor, latest);
+  if (final) yield final;
 }
 
 export const TEAMS = [

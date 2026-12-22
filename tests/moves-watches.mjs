@@ -112,6 +112,20 @@ r=await action('watchVenue',{...watchData,startMinute:605,endMinute:665});assert
 watch=sqlite.prepare('SELECT id FROM venue_watches LIMIT 1').get();
 await action('removeWatch',{watchId:watch.id},'43');assert.equal(sqlite.prepare('SELECT count(*) n FROM venue_watches').get().n,5);
 await action('removeWatch',{watchId:watch.id});assert.equal(sqlite.prepare('SELECT count(*) n FROM venue_watches').get().n,4);
+// When Telegram delivery is disabled, a user's refresh can produce a local
+// offer without touching another player's subscription or queuing a later send.
+reset();
+for (const id of ['42', '43']) {
+  sqlite.prepare('INSERT INTO venue_watches(id,user_id,venue_id,date,start_minute,end_minute,min_duration) VALUES(?,?,?,?,?,?,?)')
+    .run(crypto.randomUUID(), id, 'tennis-1', next, 600, 660, 47);
+}
+await runVenueWatches({ DB }, now, undefined, '42');
+const offers = sqlite.prepare('SELECT user_id,status,offer_start_minute,offer_end_minute FROM venue_watches ORDER BY user_id').all();
+assert.equal(offers[0].status, 'notified');
+assert.equal(offers[0].offer_end_minute - offers[0].offer_start_minute, 47);
+assert.equal(offers[1].status, 'active');
+assert.equal(sqlite.prepare('SELECT count(*) n FROM booking_events').get().n, 0);
+assert.equal(messages.length, 0);
 // Successful bookings remember preferences, isolated per player.
 reset();r=await future('tennis-2',800,845,{audience:'friends',minParticipants:2,maxParticipants:6});assert.equal(r.status,200);
 assert.deepEqual(r.body.profile.bookingPreferences,{duration:45,maxParticipants:6,minParticipants:2,audience:'friends',visibility:'open',gameFormat:'casual',skillLevel:'any'});

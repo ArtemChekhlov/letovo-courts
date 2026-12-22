@@ -15,6 +15,14 @@ export function pendingNotifications(state, now = Date.now()) {
       add('waitlist', game.id, { game }, game.myWaitlist.expiresAt, 0);
     }
   }
+  for (const watch of state.watches ?? []) {
+    if (watch.status !== 'notified' || !watch.offer) continue;
+    const offer = { ...watch, ...watch.offer };
+    if (!(starts(offer) > now)) continue;
+    const conflicts = game => game.date === offer.date && game.startMinute < offer.endMinute && game.endMinute > offer.startMinute;
+    if (state.mine?.some(conflicts) || state.bookings?.some(game => game.venueId === offer.venueId && conflicts(game))) continue;
+    add('watch', watch.id, { offer }, starts(offer));
+  }
   for (const request of state.requests ?? []) {
     if (starts(request) > now && (!request.status || request.status === 'pending')) {
       add('join', request.id, { request }, starts(request));

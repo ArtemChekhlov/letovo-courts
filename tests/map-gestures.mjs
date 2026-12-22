@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { pinOffsets } from '../public/campus.mjs';
 import { syncTelegramMapGestures } from '../public/telegram-gestures.mjs';
 import {
   MAP_MAX_WIDTH,
@@ -13,6 +14,16 @@ import {
 const close = (actual, expected, message) => {
   assert.ok(Math.abs(actual - expected) < 1e-9, `${message}: ${actual} !== ${expected}`);
 };
+
+// Panning toward either edge while zoomed in should never lengthen a leader.
+for (const [viewport, minimum] of [[296, 535], [366, 754], [406, 1050]]) {
+  const initial = pinOffsets(minimum, viewport, minimum);
+  for (let width = minimum; width <= minimum + 700; width += 20) {
+    for (const [id, { dx, dy }] of Object.entries(pinOffsets(width, viewport, minimum))) {
+      assert.ok(Math.hypot(dx, dy) <= Math.hypot(initial[id].dx, initial[id].dy) + .01);
+    }
+  }
+}
 
 // Width limits: never smaller than the viewport, never wider than 1600.
 assert.equal(clampMapWidth(120, 360), 360);

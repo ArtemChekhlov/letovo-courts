@@ -820,7 +820,11 @@ export async function handleApi(request, env, ctx) {
       if (!canViewUsage(env, user.id)) throw new RequestError(403, "Статистика доступна команде Letovo.Fit.");
       const days = body.days ?? 7;
       if (![7, 14, 30].includes(days)) throw new RequestError(400, "Выбери период от 7 до 30 дней.");
-      return reply(await readUsageDashboard(env.DB, days, now));
+      const report = await readUsageDashboard(env.DB, days, now);
+      // Return only configuration categories, never the token, route, webhook or queue contents.
+      const mode = !env.TELEGRAM_BOT_TOKEN ? 'off' : env.TELEGRAM_MODE === 'polling' ? 'polling'
+        : telegramCanReceive(env) ? 'webhook' : 'send';
+      return reply({ ...report, service: { mode, reminders: mode !== 'off' && env.REMINDERS_ENABLED === '1' } });
     }
     const current = today(now);
     const date = body.date ?? current;
@@ -852,14 +856,20 @@ export async function handleApi(request, env, ctx) {
     await reconcileWaitlist(env.DB, now);
     await dispatchWaitlistNotices(env, now, ctx);
     await dispatchGameNotices(env, now, ctx);
-    if (path === "/api/action" && ["cancel", "finish", "reschedule", "watchVenue"].includes(body.action)) await runVenueWatches(env, now, ctx);
+    if (path === "/api/action" && ["cancel", "finish", "reschedule", "watchVenue"].includes(body.action)) {
+      await runVenueWatches(env, now, ctx);
+    } else if (path === "/api/state" && (!env.TELEGRAM_BOT_TOKEN || env.REMINDERS_ENABLED !== "1")) {
+      // Even without a running bot, an active player can see offers in the Mini App.
+      await runVenueWatches(env, now, ctx, user.id);
+    }
     await dispatchBookingEvents(env, now, ctx);
-    if (path === "/api/action") {
-      if (body.action === "book" && env.TELEGRAM_WEBHOOK_SECRET) {
-        const game = await statement(env.DB, "SELECT id FROM bookings WHERE host_id=? AND venue_id=? AND date=? AND start_minute=? AND end_minute=?",user.id,body.data.venueId,date,body.data.startMinute,body.data.endMinute).first();
-        if(game) await sendGameCard(env,user.id,user.id,game.id,{proactive:true});
-      }
-      await refreshGameCards(env,now);
+    if (path === "/api/action" && env.TELEGRAM_BOT_TOKEN) {
+      // The committed booking is authoritative. An unavailable messenger must
+      // not turn it into an apparent failure or delay the HTTP response.
+      const delivery = updateCardsAfterAction(env, now, user.id, date, body)
+        .catch(error => console.warn("Game card delivery failed", error?.name));
+      if (typeof ctx?.waitUntil === "function") ctx.waitUntil(delivery);
+      else await delivery;
     }
     const snapshot = await state(env.DB, user.id, date, now);
     if (path === "/api/state") {
@@ -870,7 +880,7 @@ export async function handleApi(request, env, ctx) {
     return reply({
       ...snapshot,
       canViewUsage: canViewUsage(env, user.id),
-      botAvailable: Boolean(env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_WEBHOOK_SECRET),
+      botAvailable: Boolean(env.TELEGRAM_BOT_TOKEN && telegramCanReceive(env)),
       remindersAvailable: Boolean(env.TELEGRAM_BOT_TOKEN && env.REMINDERS_ENABLED === "1"),
     });
   } catch (error) {
@@ -883,15 +893,30 @@ export async function handleApi(request, env, ctx) {
   }
 }
 
-export async function callTelegramBotApi(env, method, input) {
+function telegramCanReceive(env) {
+  return env.TELEGRAM_MODE !== 'off' && (env.TELEGRAM_MODE === 'polling' || Boolean(env.TELEGRAM_WEBHOOK_SECRET));
+}
+
+async function updateCardsAfterAction(env, now, userId, date, { action, data }) {
+  if (action === "book" && telegramCanReceive(env)) {
+    const game = await statement(env.DB, `SELECT id FROM bookings
+      WHERE host_id=? AND venue_id=? AND date=? AND start_minute=? AND end_minute=?`,
+      userId, data.venueId, date, data.startMinute, data.endMinute).first();
+    if (game) await sendGameCard(env, userId, userId, game.id, { proactive: true });
+  }
+  await refreshGameCards(env, now);
+}
+
+export async function callTelegramBotApi(env, method, input, { signal } = {}) {
   const token = String(env.TELEGRAM_BOT_TOKEN ?? "").trim();
   if (!/^\d+:[a-z0-9_-]+$/i.test(token)) throw new Error("Telegram bot token is missing or invalid");
   try {
-  const response = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+  const response = await (env.TELEGRAM_FETCH ?? fetch)(`https://api.telegram.org/bot${token}/${method}`, {
     method: "POST",
+    redirect: "error",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify(input),
-    signal: AbortSignal.timeout(10_000),
+    signal: signal ?? AbortSignal.timeout(10_000),
   });
   const payload = await response.json();
   const result={ ...payload, ok: response.ok && payload.ok === true, error_code: payload.error_code ?? response.status };
@@ -1067,7 +1092,7 @@ async function sendJoinNotice(env, { id, status }) {
   const where = `${venue} · ${whenRussian.format(row.starts_at)}–${joinTimeRussian.format(row.ends_at)} (МСК).`;
   let result;
   if (status === "pending") {
-    const canReviewHere = Boolean(env.TELEGRAM_WEBHOOK_SECRET);
+    const canReviewHere = telegramCanReceive(env);
     const buttons = [[
       { text: "Принять", callback_data: `join:a:${id}` },
       { text: "Отклонить", callback_data: `join:d:${id}` },
@@ -1075,7 +1100,7 @@ async function sendJoinNotice(env, { id, status }) {
     result = await sendNotification(env, row.host_id,
       `${displayName(row)} хочет присоединиться к твоей игре.\n${where}${canReviewHere ? "" : "\nОтветь на заявку в приложении."}`,
       canReviewHere ? { reply_markup: { inline_keyboard: buttons } } : {});
-  } else if (status === "accepted" && env.TELEGRAM_WEBHOOK_SECRET) {
+  } else if (status === "accepted" && telegramCanReceive(env)) {
     result = await sendGameCard(env,row.user_id,row.user_id,row.booking_id,{proactive:true});
   } else {
     const decision = status === "accepted" ? "приняли" : "отклонили";
@@ -1225,7 +1250,7 @@ async function sendBookingEvents(env, now) {
       if (current) {
         const oldTime = `${whenRussian.format(timeAt(event.previous_date, event.previous_start_minute))}–${joinTimeRussian.format(timeAt(event.previous_date, event.previous_end_minute))}`;
         text = `Организатор перенёс игру.\nБыло: ${oldTime} (МСК).\nНовое время: ${where}\n${current.member_status === 'accepted' ? 'Твоё место сохранено. Подтверди, сможешь ли прийти в новое время.' : 'Проверь новое время в приложении.'}`;
-        if (current.member_status === "accepted" && env.TELEGRAM_WEBHOOK_SECRET) buttons = [{ text: "Буду", callback_data: `rsvp:y:${event.booking_id}:${event.revision}` }, { text: "Не смогу", callback_data: `rsvp:n:${event.booking_id}:${event.revision}` }];
+        if (current.member_status === "accepted" && telegramCanReceive(env)) buttons = [{ text: "Буду", callback_data: `rsvp:y:${event.booking_id}:${event.revision}` }, { text: "Не смогу", callback_data: `rsvp:n:${event.booking_id}:${event.revision}` }];
         else buttons = [{ text: "Открыть игру", url: `https://t.me/LetovoFitBot?startapp=game_${event.booking_id}` }];
       }
     } else {
@@ -1288,13 +1313,13 @@ async function dispatchBookingEvents(env, now, ctx) {
   else await delivery;
 }
 
-export async function runVenueWatches(env, now = Date.now(), ctx) {
-  if (!env.DB || !env.TELEGRAM_BOT_TOKEN) return;
+export async function runVenueWatches(env, now = Date.now(), ctx, forUser = null) {
+  if (!env.DB) return;
   const lease = now + MINUTE_MS;
   const { results: watches } = await statement(env.DB, `UPDATE venue_watches SET next_check_at = ? WHERE id IN (
-    SELECT id FROM venue_watches WHERE status = 'active' AND next_check_at <= ?
+    SELECT id FROM venue_watches WHERE status = 'active' AND next_check_at <= ? AND (? IS NULL OR user_id = ?)
       AND unixepoch(date || 'T00:00:00+03:00') * 1000 + end_minute * 60000 > ?
-    ORDER BY next_check_at, date, id LIMIT 32) RETURNING *`, lease, now, now).all();
+    ORDER BY next_check_at, date, id LIMIT 32) RETURNING *`, lease, now, forUser, forUser, now).all();
   for (const watch of watches) {
     const [places, personal, quota] = await env.DB.batch([
       statement(env.DB, `SELECT venue_id venueId, date, start_minute startMinute, end_minute endMinute FROM bookings WHERE venue_id = ? AND date = ?`, watch.venue_id, watch.date),
@@ -1311,8 +1336,8 @@ export async function runVenueWatches(env, now = Date.now(), ctx) {
         WHERE id = ? AND status = 'active' AND next_check_at = ?`, now, offer.startMinute, offer.endMinute, watch.id, lease),
       statement(env.DB, `INSERT INTO booking_events (id, user_id, kind, venue_id, date, start_minute, end_minute, watch_id, created_at)
         SELECT 'watch:' || id, user_id, 'available', venue_id, date, offer_start_minute, offer_end_minute, id, notified_at
-        FROM venue_watches WHERE id = ? AND status = 'notified' AND notified_at = ?
-        ON CONFLICT DO NOTHING`, watch.id, now),
+        FROM venue_watches WHERE id = ? AND status = 'notified' AND notified_at = ? AND ? = 1
+        ON CONFLICT DO NOTHING`, watch.id, now, env.TELEGRAM_BOT_TOKEN ? 1 : 0),
     ]);
   }
   await dispatchBookingEvents(env, now, ctx);
@@ -1347,7 +1372,7 @@ async function sendWaitlistNotices(env, now) {
       { text: "Подтвердить", callback_data: `wait:a:${claim.id}` },
       { text: "Отказаться", callback_data: `wait:d:${claim.id}` },
     ]];
-    const canAnswerHere = Boolean(env.TELEGRAM_WEBHOOK_SECRET);
+    const canAnswerHere = telegramCanReceive(env);
     let retryAt = null;
     try {
       const result = await sendNotification(env, claim.user_id,
@@ -1437,7 +1462,7 @@ export async function sendReminders(env, now = Date.now()) {
       const buttons = [{ text: "Буду", callback_data: `rsvp:y:${booking.id}:${booking.revision}` }];
       if (claim.user_id !== booking.host_id) buttons.push({ text: "Не смогу", callback_data: `rsvp:n:${booking.id}:${booking.revision}` });
       else buttons.push({ text: "Открыть игру", url: `https://t.me/LetovoFitBot?startapp=game_${booking.id}` });
-      const canAnswer = env.TELEGRAM_WEBHOOK_SECRET && buttons.every((button) => !button.callback_data || button.callback_data.length <= 64);
+      const canAnswer = telegramCanReceive(env) && buttons.every((button) => !button.callback_data || button.callback_data.length <= 64);
       const response = await sendNotification(env, claim.user_id,
         `Скоро твоя игра в Летово.\n${venue} · ${time} (МСК).\n${canAnswer ? "Подтверди участие кнопкой «Буду»." : "Подтверди участие в приложении."}`,
         canAnswer ? { reply_markup: { inline_keyboard: [buttons] } } : {});

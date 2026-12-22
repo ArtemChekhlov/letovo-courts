@@ -35,6 +35,12 @@ export async function readUsageDashboard(db, days, now) {
     db.prepare(`SELECT date(started_at / 1000, 'unixepoch', '+3 hours') AS day, count(*) AS total,
       count(CASE WHEN outcome = 'completed' THEN 1 END) AS completed,
       count(CASE WHEN ${usageBotErrors} THEN 1 END) AS errors,
+      count(CASE WHEN outcome = 'delivery_error' THEN 1 END) AS delivery,
+      count(CASE WHEN outcome = 'interrupted' THEN 1 END) AS interrupted,
+      count(CASE WHEN outcome = 'completed' AND elapsed_ms > 30000 THEN 1 END) AS slow,
+      count(CASE WHEN outcome = 'processing' THEN 1 END) AS processing,
+      count(CASE WHEN outcome = 'no_reply' THEN 1 END) AS unanswered,
+      max(started_at) AS latest,
       count(CASE WHEN outcome = 'completed' THEN elapsed_ms END) AS timed,
       sum(CASE WHEN outcome = 'completed' THEN elapsed_ms END) AS elapsed
       FROM bot_interactions WHERE started_at >= ? AND started_at < ? AND ${usageBotFilter} GROUP BY day`)
@@ -62,17 +68,21 @@ export async function readUsageDashboard(db, days, now) {
     .map(([id, venue]) => ({ ...venue, name: VENUES.find(place => place.id === id)?.name ?? 'Архивная площадка' }));
 
   let total = 0, completed = 0, errors = 0, elapsed = 0, timed = 0;
+  const diagnostics = { delivery: 0, interrupted: 0, slow: 0, processing: 0, unanswered: 0, latest: null };
   for (const day of bot.results) {
     total += day.total;
     completed += day.completed;
     errors += day.errors;
     elapsed += day.elapsed ?? 0;
     timed += day.timed;
+    for (const key of ['delivery', 'interrupted', 'slow', 'processing', 'unanswered']) diagnostics[key] += day[key];
+    diagnostics.latest = Math.max(diagnostics.latest ?? 0, day.latest);
   }
 
   return {
     from, through, updatedAt: now, series, places,
     totals: { ...summary.results[0], bookings: places.reduce((sum, place) => sum + place.total, 0) },
     bot: { total, completed, errors, averageMs: timed ? Math.round(elapsed / timed) : null },
+    diagnostics: { ...diagnostics, timed },
   };
 }

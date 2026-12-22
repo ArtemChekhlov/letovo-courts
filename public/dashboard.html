@@ -7,9 +7,10 @@
   <meta name="robots" content="noindex">
   <title>Статистика · Letovo.Fit</title>
   <link rel="icon" type="image/png" href="/brand/letovofit-avatar.png?v=2">
+  <link rel="stylesheet" href="/fonts.css">
   <link rel="stylesheet" href="/dashboard.css">
   <link rel="modulepreload" href="/dashboard.mjs">
-  <script defer src="https://telegram.org/js/telegram-web-app.js"></script>
+  <script id="telegram-sdk" async src="https://telegram.org/js/telegram-web-app.js"></script>
 </head>
 <body data-dashboard-page>
   <header class="bar">
@@ -68,12 +69,25 @@
         </section>
         <section class="panel" aria-labelledby="bot-title">
           <h2 id="bot-title">Работа бота</h2>
+          <p class="bot-config" id="bot-config" hidden></p>
           <dl class="bot-metrics">
             <div><dt>Обработано</dt><dd id="completed">—</dd></div>
             <div><dt>Ошибки и прерывания</dt><dd id="errors">—</dd></div>
             <div><dt>Другие статусы</dt><dd id="other">—</dd></div>
             <div><dt>Среднее время ответа</dt><dd id="average">—</dd></div>
+            <div id="slow-row" hidden><dt>Ответы дольше 30 с</dt><dd id="slow">—</dd></div>
           </dl>
+          <details id="diagnostics" hidden>
+            <summary>Подробности обработки</summary>
+            <dl class="bot-metrics">
+              <div><dt>Сбой доставки в Telegram</dt><dd id="delivery">—</dd></div>
+              <div><dt>Прервано</dt><dd id="interrupted">—</dd></div>
+              <div><dt>Другие ошибки</dt><dd id="failed">—</dd></div>
+              <div><dt>В обработке</dt><dd id="processing">—</dd></div>
+              <div><dt>Без ответа</dt><dd id="unanswered">—</dd></div>
+            </dl>
+            <p class="muted" id="latest-request"></p>
+          </details>
         </section>
       </div>
       <footer id="updated"></footer>

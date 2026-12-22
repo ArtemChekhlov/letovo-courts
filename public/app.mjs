@@ -1,3 +1,4 @@
+import { telegramSession } from './telegram-session.mjs';
 import { animateDialog, playMotion, createStreakTracker, showStreakGrowth, mountMicroInteractions } from './motion.mjs';
 import { SKILL_RANKS, SKILL_TITLES, SPORT_SKILL_HINTS, skillChevrons } from './sport-skills.mjs';
 import { mountTelegramFullscreen } from './telegram-fullscreen.mjs';
@@ -6,7 +7,7 @@ import { mountScheduleDrawer } from './schedule-drawer.mjs';
 import { mountBookingWeather } from './weather-ui.mjs';
 import { drawSatelliteCampus } from './campus-satellite.mjs';
 import { drawSchematicCampus } from './campus-schematic.mjs';
-import { MAP_CENTER, MAP_WORLD_SCALE, SATELLITE_HEIGHT, SATELLITE_WIDTH, pins } from './campus.mjs';
+import { MAP_CENTER, MAP_WORLD_SCALE, SATELLITE_HEIGHT, SATELLITE_WIDTH, pins, pinOffsets, overviewWidth } from './campus.mjs';
 import { demoBooking, demoPlayerProfile, demoRequest, demoWatch } from './demo.mjs';
 import { ACHIEVEMENTS, BOOKING_EXTENSION_MINUTES, CLOSE_MINUTE, GAME_FORMATS, MAX_ACTIVE_BOOKINGS, MAX_VENUE_WATCHES, MINUTE_MS, OPEN_MINUTE, SKILL_LEVELS, SPORTS, TEAMS, TIME_ZONE, VENUES, bookingDurationLimit, bookingPreferences, findWatchWindow, gameFormatName, isDateKey, moveDate, skillLevelName, sportsSkills, timeAt, today } from './domain.mjs';
 import { mountGameSearch } from './search.mjs';
@@ -15,8 +16,8 @@ import { clampMapWidth, mountMapGestures, zoomAround } from './map-gestures.mjs'
 import { pendingNotifications } from './notifications.mjs';
 import { syncTelegramMapGestures } from './telegram-gestures.mjs';
 
-const telegram = window.Telegram?.WebApp;
-const isDemo = !telegram?.initData && (!telegram?.platform || telegram.platform === 'unknown');
+let telegram = window.Telegram?.WebApp;
+let { initData, isDemo, startParam } = telegramSession(telegram, location.hash, window.TelegramWebviewProxy);
 const venueIcons = Object.fromEntries(VENUES.map((place) => [place.id, place.icon]));
 const tabNames = ['map', 'mine', 'friends', 'notifications', 'profile', 'settings'];
 const $ = (id) => document.getElementById(id);
@@ -69,15 +70,17 @@ const streakTracker = createStreakTracker({storage:streakStorage,onIncrease:week
 
 let botWriteAccess = Boolean(telegram?.initDataUnsafe?.user?.allows_write_to_pm);
 
-telegram?.ready?.();
-if (!isDemo) {
+function connectTelegram() {
+  telegram?.ready?.();
+  if (!telegram || isDemo) return;
   mountTelegramFullscreen(telegram, document.documentElement, () => requestAnimationFrame(queueMapResize));
-  syncTelegramMapGestures(telegram, true);
+  syncTelegramMapGestures(telegram, tab === 'map');
   telegram?.setHeaderColor?.('#142019');
   telegram?.setBackgroundColor?.('#142019');
-  telegram?.BackButton?.onClick(() => {
+  telegram?.BackButton?.onClick?.(() => {
     if (usageDialog.open) usageDialog.close();
     else if (appDialog.open) appDialog.close();
+    else if ($('finder-dialog').open) $('finder-dialog').close();
     else if (document.body.classList.contains('schedule-open')) closeSchedule();
     else setTab('map');
   });
@@ -85,6 +88,8 @@ if (!isDemo) {
     if (!appDialog.open || !dialogState?.bookingForm || pending) return;
     ($('booking-time-form') ?? $('reschedule-time-form'))?.requestSubmit();
   });
+  resetBackButton();
+  syncTelegramSubmit();
 }
 
 function syncTelegramSubmit() {
@@ -163,7 +168,7 @@ function placesText(booking) {
 
 function invitationFromUrl() {
   const params = new URLSearchParams(location.search);
-  const start = telegram?.initDataUnsafe?.start_param || params.get('tgWebAppStartParam') || '';
+  const start = startParam || params.get('tgWebAppStartParam') || '';
   const watchId = /^free_([a-z0-9_-]{1,64})$/i.exec(start)?.[1] || params.get('watch');
   if (watchId && /^[a-z0-9_-]{1,64}$/i.test(watchId)) return `free_${watchId}`;
   const id = /^game_([a-z0-9_-]{1,64})$/i.exec(start)?.[1] || params.get('game') || params.get('booking');
@@ -303,8 +308,10 @@ function renderNextGame() {
       : ` · ${next.participantCount} из ${next.maxParticipants} участников`;
   }
   const title = startsAt(next) <= now ? 'Игра уже идёт' : 'Ближайшая игра';
+  const near = next.date === today() || next.date === moveDate(today(), 1);
+  const when = near ? dateTitle(next.date) : longDate.format(toDate(next.date));
   const markup = `<span class="venue-emblem">${icon(venueIcons[place.id])}</span>
-    <div class="next-game-details"><h2>${title}</h2><strong>${esc(place.name)}</strong><p>${dateTitle(next.date)}, ${dateLine(next)}${playerCount}</p></div>
+    <div class="next-game-details"><h2>${title}</h2><strong>${esc(place.shortName)}</strong><p>${when} · ${intervalText(next)}<span class="next-game-players">${playerCount}</span></p></div>
     <button type="button" class="secondary" data-action="show-next-game" data-id="${esc(next.id)}">${icon('map')}<span>На карте</span></button>`;
   if (container.innerHTML !== markup) {
     const restoreFocus = container.contains(document.activeElement);
@@ -500,7 +507,14 @@ function renderNotifications() {
     : 'Всё разобрано. Новые запросы появятся здесь.';
   const markup = items.map((item) => {
     let heading, kind, content, actions;
-    if (item.type === 'friend') {
+    if (item.type === 'watch') {
+      const { offer } = item;
+      heading = 'Нашлось свободное время'; kind = 'timer';
+      content = `<p class="notification-context">${esc(venueFor(offer.venueId).name)} · ${dateLine(offer)}</p>
+        <p class="hint">Перед бронью проверим, свободна ли ещё площадка.</p>`;
+      actions = `<button class="action" type="button" data-action="open-watch" data-id="${esc(offer.id)}">Проверить время</button>
+        <button class="secondary" type="button" data-action="remove-watch" data-id="${esc(offer.id)}">Убрать</button>`;
+    } else if (item.type === 'friend') {
       heading = 'Запрос в друзья'; kind = 'group';
       content = personMarkup(item.person);
       actions = `<button class="action" type="button" data-action="accept-friend" data-id="${esc(item.person.id)}">Принять</button><button class="secondary" type="button" data-action="reject-friend" data-id="${esc(item.person.id)}">Отклонить</button>`;
@@ -567,6 +581,11 @@ function renderSettings() {
   if (!profile) return;
   const mapStyle = $('map-pan').closest('.map-card').dataset.mapStyle ?? 'satellite';
   const notificationMode = profile.notificationMode ?? (profile.reminders ? 'all' : 'none');
+  const unavailable = !isDemo && state.botAvailable === false;
+  const deliveryHint = isDemo ? 'Демо. Сообщения не отправляются.'
+    : unavailable ? 'Бот временно недоступен. Заявки и свободное время можно проверить под колокольчиком.'
+    : state.remindersAvailable === false ? 'Бот отвечает на сообщения. Автоматические напоминания пока отключены.'
+    : 'Бот отвечает на твои сообщения при любом режиме. Настройка относится к рассылке.';
   const notificationModes = [
     ['all', 'Всё', 'Заявки, ответы, напоминания, изменения игр и приглашения на повторные игры.'],
     ['important', 'Только важное', 'Заявки, ответы, напоминания и изменения твоих игр. Без приглашений.'],
@@ -580,8 +599,8 @@ function renderSettings() {
     </div>
   </section><section class="panel">
     <h2 id="notification-mode-title">Рассылка в Telegram</h2>
-    <div class="notification-modes" role="group" aria-labelledby="notification-mode-title">${notificationModes.map(([id, title, hint]) => `<button class="notification-mode" type="button" data-action="notification-mode" data-id="${id}" aria-pressed="${notificationMode === id}"><span class="notification-radio" aria-hidden="true"></span><span><strong>${title}</strong><small>${hint}</small></span></button>`).join('')}</div>
-    ${isDemo ? '<p class="hint">Демо. Сообщения не отправляются.</p>' : '<p class="hint">Бот отвечает на твои сообщения при любом режиме. Настройка относится к рассылке.</p>'}
+    <div class="notification-modes" role="group" aria-labelledby="notification-mode-title">${notificationModes.map(([id, title, hint]) => `<button class="notification-mode" type="button" data-action="notification-mode" data-id="${id}" aria-pressed="${notificationMode === id}" ${unavailable && id !== 'none' ? 'disabled' : ''}><span class="notification-radio" aria-hidden="true"></span><span><strong>${title}</strong><small>${hint}</small></span></button>`).join('')}</div>
+    <p class="hint">${deliveryHint}</p>
   </section>
   ${isDemo ? '<a class="action telegram-launch" href="https://t.me/LetovoFitBot?startapp">Открыть в Telegram</a>' : ''}`;
 }
@@ -600,7 +619,7 @@ function preloadUsageDashboard() {
     const response = fetch('/api/usage', {
       method: 'POST', signal: AbortSignal.timeout?.(12_000),
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ initData: telegram.initData, days: 7 }),
+      body: JSON.stringify({ initData, days: 7 }),
     });
     response.catch(() => {});
     usagePrefetch = { started: Date.now(), response };
@@ -634,7 +653,7 @@ async function openUsageDashboard() {
     const back = shadow.querySelector('.map-link');
     back.textContent = 'К настройкам';
     shadow.querySelector('.brand').setAttribute('aria-label', 'Letovo.Fit, настройки');
-    refreshUsageOnOpen = mountUsageDashboard(shadow, { initData: telegram.initData, initialResponse: usagePrefetch?.response });
+    refreshUsageOnOpen = mountUsageDashboard(shadow, { initData, initialResponse: usagePrefetch?.response });
     usagePrefetch = undefined;
     content.hidden = false;
     $('usage-loading').hidden = true;
@@ -746,7 +765,7 @@ async function showPlayerProfile(id) {
     else {
       const response = await fetch('/api/profile', {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store',
-        body: JSON.stringify({ userId: id, initData: telegram?.initData }),
+        body: JSON.stringify({ userId: id, initData }),
       });
       payload = await response.json();
       if (!response.ok || !payload?.profile) throw new Error(payload?.error ?? 'Не удалось открыть профиль.');
@@ -844,8 +863,9 @@ function scheduleGameRefresh() {
   const now = Date.now();
   const hasWaitlist = state.waitlist?.length > 0;
   const hasWatches = (state.watches ?? []).some((watch) => watch.status === 'active');
-  const refreshInbox = tab === 'notifications';
+  const refreshInbox = tab === 'notifications' || $('finder-dialog').open;
   const deadlines = (state.waitlist ?? []).map((booking) => booking.myWaitlist.expiresAt);
+  for (const watch of state.watches ?? []) if (watch.offer) deadlines.push(timeAt(watch.date, watch.offer.startMinute));
   const gameChanges = state.mine.flatMap((booking) => [startsAt(booking), startsAt(booking) + MINUTE_MS, endsAt(booking) - 15 * MINUTE_MS, endsAt(booking)]);
   const next = Math.min(hasWaitlist || hasWatches || refreshInbox ? now + 30_000 : Infinity, ...[...deadlines, ...gameChanges].filter((time) => time > now));
   if (!Number.isFinite(next)) return;
@@ -874,11 +894,12 @@ function message(value) {
 function resetBackButton() {
   if (isDemo) return;
   const back = telegram?.BackButton;
-  if (usageDialog.open || appDialog.open || document.body.classList.contains('schedule-open') || tab !== 'map') back?.show();
+  if (usageDialog.open || appDialog.open || $('finder-dialog').open || document.body.classList.contains('schedule-open') || tab !== 'map') back?.show();
   else back?.hide();
 }
 
 function setTab(next) {
+  if ($('finder-dialog').open) $('finder-dialog').close();
   const changed = next !== tab;
   tab = next;
   if (!isDemo) syncTelegramMapGestures(telegram, tab === 'map');
@@ -923,9 +944,18 @@ function selectVenue(id, control) {
   resetBackButton();
 }
 
-let schematicDrawn = false;
+let schematicDrawn = false, satelliteDrawn = false;
 function setMapStyle(style, save = true) {
   const selected = style === 'schematic' ? 'schematic' : 'satellite';
+  if (selected === 'satellite' && !satelliteDrawn) {
+    satelliteDrawn = true;
+    void drawSatelliteCampus($('campus')).catch(() => {
+      satelliteDrawn = false;
+      if ($('campus').hidden) return;
+      setMapStyle('schematic', false);
+      message('Спутник недоступен. Показываем схему кампуса.');
+    });
+  }
   if (selected === 'schematic' && !schematicDrawn) {
     drawSchematicCampus($('campus-schematic'));
     schematicDrawn = true;
@@ -944,7 +974,8 @@ function revealVenue(id) {
   const map = $('map-pan');
   const x = point.x * map.offsetWidth;
   const y = point.y * map.offsetHeight;
-  const margin = 80;
+  const margin = Math.min(55, viewport.clientWidth / 8);
+  if (!mapTouched && map.classList.contains('is-overview')) return;
   if (x < viewport.scrollLeft + margin || x > viewport.scrollLeft + viewport.clientWidth - margin
     || y < viewport.scrollTop + margin || y > viewport.scrollTop + viewport.clientHeight - margin) {
     viewport.scrollTo({
@@ -958,12 +989,26 @@ function revealVenue(id) {
 function setMapWidth(width) {
   const map = $('map-pan');
   const viewport = $('map-viewport');
-  map.style.setProperty('--map-width', `${Math.max(width, minimumMapWidth())}px`);
-  map.classList.toggle('is-overview', width / MAP_WORLD_SCALE < 720);
-  viewport.classList.toggle('is-overview', width / MAP_WORLD_SCALE <= viewport.clientWidth + 1);
+  const minimum = minimumMapWidth();
+  width = Math.max(width, minimum);
+  map.style.setProperty('--map-width', `${width}px`);
+  const overview = width < 1300 || (viewport.clientWidth < 720 && width < minimum + 340);
+  const offsets = overview ? pinOffsets(width, viewport.clientWidth, minimum) : {};
+  for (const pin of $('pins').children) {
+    const { dx, dy } = offsets[pin.dataset.venue] ?? { dx: 0, dy: 0 };
+    pin.style.setProperty('--pin-dx', dx + 'px');
+    pin.style.setProperty('--pin-dy', dy + 'px');
+    pin.style.setProperty('--pin-line', Math.hypot(dx, dy) + 'px');
+    pin.style.setProperty('--pin-angle', Math.atan2(-dy, -dx) + 'rad');
+    pin.classList.toggle('has-leader', Math.hypot(dx, dy) > 15);
+  }
+  map.classList.toggle('is-overview', overview);
+  map.classList.toggle('is-short', width * .091 + 135 > viewport.clientHeight);
+  viewport.classList.toggle('is-overview', width <= minimum + 1);
 }
 
 function zoomMap(change, anchor = null) {
+  mapTouched = change !== 0;
   const map = $('map-pan');
   const viewport = $('map-viewport');
   const oldWidth = map.offsetWidth;
@@ -984,10 +1029,10 @@ function zoomMap(change, anchor = null) {
 
 function minimumMapWidth() {
   const viewport = $('map-viewport');
-  return Math.max(viewport.clientWidth * MAP_WORLD_SCALE, viewport.clientHeight * SATELLITE_WIDTH / SATELLITE_HEIGHT);
+  return overviewWidth(viewport.clientWidth, viewport.clientHeight);
 }
 
-let mapResizeFrame = 0, mapFrameSize = null;
+let mapResizeFrame = 0, mapFrameSize = null, mapTouched = false;
 function queueMapResize() {
   cancelAnimationFrame(mapResizeFrame);
   mapResizeFrame = requestAnimationFrame(resizeMap);
@@ -1005,14 +1050,20 @@ function resizeMap() {
   const top = viewport.getBoundingClientRect().top + window.scrollY;
   const height = Math.max(240, Math.floor(bottom - top - 12));
   viewport.style.setProperty('--map-frame-height', `${height}px`);
-  if (map.offsetWidth < minimumMapWidth()) setMapWidth(minimumMapWidth());
+  if (!mapTouched) {
+    setMapWidth(minimumMapWidth());
+    viewport.scrollTo({ left: map.offsetWidth * MAP_CENTER.x - viewport.clientWidth / 2,
+      top: map.offsetHeight * MAP_CENTER.y - viewport.clientHeight / 2, behavior: 'instant' });
+    mapFrameSize = {width:viewport.clientWidth,height:viewport.clientHeight};
+    return;
+  }
+  setMapWidth(Math.max(map.offsetWidth, minimumMapWidth()));
   const scale = map.offsetWidth / oldWidth;
   if (previous.width !== viewport.clientWidth || previous.height !== viewport.clientHeight || scale !== 1) {
     viewport.scrollTo({left:(oldLeft+previous.width/2)*scale-viewport.clientWidth/2,
       top:(oldTop+previous.height/2)*scale-viewport.clientHeight/2,behavior:'instant'});
   }
   mapFrameSize = {width:viewport.clientWidth,height:viewport.clientHeight};
-  map.classList.toggle('is-overview', map.offsetWidth / MAP_WORLD_SCALE < 720);
 }
 
 function closeSchedule(restore = true) {
@@ -1128,7 +1179,9 @@ function showBookingEditor(draft, free) {
   const venueLine = repeat ? esc(place.name) : `${esc(place.name)} · ${longDate.format(toDate(date))}`;
   openDialog(`${dialogHead(repeat ? 'Повторить игру' : 'Забронировать площадку')}
     <p class="dialog-p">${venueLine}</p>
-    ${repeat ? '<p class="dialog-p">Участники исходной игры получат приглашение от бота, если у них включена рассылка «Всё». Места автоматически не занимаются.</p>' : ''}
+    ${repeat ? `<p class="dialog-p">${isDemo ? 'В демо приглашения отключены.' : state.botAvailable
+      ? 'На повторную открытую игру бот позовёт участников с рассылкой «Всё».'
+      : 'Бот сейчас недоступен. Пригласить друзей можно ссылкой на открытую игру.'} Места автоматически не занимаются.</p>` : ''}
     <form id="booking-time-form" class="booking-time-form" novalidate>
       ${repeat ? `<label class="booking-date-field">Новая дата<input name="date" type="date" min="${current}" max="${moveDate(current, 14)}" value="${date}" required></label>` : ''}
       <div class="time-fields duration-time-fields">
@@ -1184,7 +1237,7 @@ function showRescheduleForm(id) {
   const game = gameById(id);
   if (!game || game.relation !== 'mine' || startsAt(game) <= Date.now()) return;
   openDialog(`${dialogHead('Перенести игру')}<p class="dialog-p">${esc(venueFor(game.venueId).name)} · Сейчас ${dateLine(game)}</p>
-    <p class="dialog-p">Состав и заявки сохранятся. Участники получат новое время и смогут подтвердить участие заново. Проверим расписание площадки и каждого участника.</p>
+    <p class="dialog-p">Проверим расписание площадки и всех участников. Состав и заявки сохранятся. Участникам нужно будет заново подтвердить, что они придут.</p>
     <form id="reschedule-time-form" class="booking-time-form" data-duration-limit="${bookingDurationLimit(game.venueId)}" novalidate>
       <label class="booking-date-field">Новая дата<input name="date" type="date" required min="${today()}" max="${moveDate(today(),14)}" value="${game.date}"></label>
       <div class="time-fields duration-time-fields"><label>Начало<input name="start" type="time" step="60" value="${minuteText(game.startMinute)}" required></label><input name="end" type="hidden" value="${minuteText(game.endMinute)}"></div>
@@ -1200,7 +1253,7 @@ function watchListMarkup() {
   const watches = state.watches ?? [];
   const activeCount = watches.filter((watch) => watch.status === 'active').length;
   return `<section class="panel venue-watches"><div class="row"><h2>Поймать свободное время</h2><span class="booking-limit-count">${activeCount} / ${MAX_VENUE_WATCHES}</span></div>
-    <p class="hint">Выбери площадку, день и удобное окно. Когда найдётся подходящий промежуток, бот пришлёт предложение. Бронь подтверждаешь ты.</p>
+    <p class="hint">Выбери площадку, день и удобное время. Предложение появится здесь и под колокольчиком. Бронь подтверждаешь ты.</p>
     <button type="button" class="secondary" data-action="watch-venue">Создать подписку</button>
     ${watches.map((watch) => `<article class="venue-watch"><div><strong>${esc(venueFor(watch.venueId).name)}</strong><p>${dateLine(watch)} · от ${watch.minDuration} мин</p>
       <span>${watch.status === 'notified' ? `Найден вариант${watch.offer ? ` · ${intervalText(watch.offer)}` : ''}` : 'Ждём подходящее время'}</span></div>
@@ -1208,15 +1261,22 @@ function watchListMarkup() {
   </section>`;
 }
 
-function showWatchForm() {
+function watchInTelegram() {
+  return !isDemo && state.botAvailable && state.profile?.notificationMode !== 'none'
+    && (botWriteAccess || typeof telegram?.requestWriteAccess === 'function');
+}
+
+function showWatchForm(preset = {}) {
   if (requiresProfile()) { showProfileForm(); return; }
-  const targetDate = date < today() ? today() : date;
-  openDialog(`${dialogHead('Поймать свободное время')}<p class="dialog-p">Одно уведомление, когда появится подходящий промежуток. Учитываются твои игры и лимит трёх броней. ${isDemo ? 'В демо предложение появится здесь, сообщения не отправляются.' : 'Для сообщений разреши боту писать тебе.'}</p>
+  const targetDate = preset.date ?? (date < today() ? today() : date);
+  const venueId = preset.venueId ?? venue.id;
+  const delivery = watchInTelegram() ? 'Сообщим в приложении и в Telegram.' : 'Предложение появится под колокольчиком в приложении.';
+  openDialog(`${dialogHead('Поймать свободное время')}<p class="dialog-p">${delivery} Учтём твои игры и лимит трёх броней.</p>
     <form id="venue-watch-form" class="booking-time-form" novalidate>
-      <label class="watch-field">Площадка<select name="venueId">${VENUES.map((place) => `<option value="${place.id}"${place.id === venue.id ? ' selected' : ''}>${esc(place.name)}</option>`).join('')}</select></label>
+      <label class="watch-field">Площадка<select name="venueId">${VENUES.map((place) => `<option value="${place.id}"${place.id === venueId ? ' selected' : ''}>${esc(place.name)}</option>`).join('')}</select></label>
       <label class="booking-date-field">Дата<input name="date" type="date" required min="${today()}" max="${moveDate(today(),14)}" value="${targetDate}"></label>
-      <div class="time-fields"><label>Не раньше<input name="start" type="time" step="60" value="17:00" required></label><label>Не позже<input name="end" type="time" step="60" value="20:00" required></label></div>
-      <label class="capacity-field">Минимум минут<input name="minDuration" type="number" inputmode="numeric" min="1" max="180" value="60" required></label>
+      <div class="time-fields"><label>Не раньше<input name="start" type="time" step="60" value="${minuteText(preset.startMinute ?? 1020)}" required></label><label>Не позже<input name="end" type="time" step="60" value="${minuteText(preset.endMinute ?? 1200)}" required></label></div>
+      <label class="capacity-field">Минимум минут<input name="minDuration" type="number" inputmode="numeric" min="1" max="180" value="${preset.minDuration ?? 60}" required></label>
       <p class="dialog-p">По Москве. До ${MAX_VENUE_WATCHES} активных подписок. Если время свободно уже сейчас, предложение тоже появится.</p>
       <p id="dialog-error" class="dialog-error" role="alert" hidden></p><button type="submit" class="action booking-submit">Сообщить, когда найдётся время</button>
     </form>`, { watchForm: true });
@@ -1231,7 +1291,7 @@ async function openWatchOffer(id) {
     if (isDemo) watch = demoWatch(id).watch;
     else {
       const response = await fetch('/api/watch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store',
-        body: JSON.stringify({ watchId: id, initData: telegram?.initData }) });
+        body: JSON.stringify({ watchId: id, initData }) });
       const result = await response.json();
       if (!response.ok || !result.watch) throw new Error(result.error ?? 'Подписка недоступна.');
       watch = result.watch;
@@ -1244,9 +1304,15 @@ async function openWatchOffer(id) {
     if (!appDialog.open || gameRequestNumber !== version || dialogState?.watchOfferId !== id) return;
     if (stateDate !== date) throw new Error('Не удалось обновить расписание. Попробуй ещё раз.');
     renderMap(); revealVenue(venue.id); renderSchedule({ reset: true });
-    const offer = watch.offer;
-    if (!offer || !dayTimeline().some((part) => !part.id && part.startMinute <= offer.startMinute && part.endMinute >= offer.endMinute)) {
-      openDialog(`${dialogHead('Проверили расписание')}<p class="dialog-p">Этот вариант уже недоступен или ещё не найден. Можно создать новую подписку на удобное время.</p><button class="action" type="button" data-action="watch-venue">Создать подписку</button>`);
+    const offer = watch.offer && findWatchWindow({ ...watch, ...watch.offer }, state.bookings, state.mine);
+    if (!offer) {
+      const next = findWatchWindow(watch, state.bookings, state.mine);
+      if (next) {
+        openDialog(`${dialogHead('Время изменилось')}<p class="dialog-p">Первый вариант уже недоступен. В том же промежутке есть другой вариант на площадке «${esc(venue.name)}».</p>
+          <button class="action" type="button" data-action="alternative-watch">${dateLine({ ...watch, ...next })}</button>`, { alternative: next });
+      } else {
+        openDialog(`${dialogHead('Проверили расписание')}<p class="dialog-p">Сейчас в этом промежутке нет подходящего времени. Можно повторить поиск с теми же условиями.</p><button class="action" type="button" data-action="watch-venue">Создать подписку</button>`, { watch });
+      }
       return;
     }
     showBookingForm(undefined, offer);
@@ -1380,7 +1446,7 @@ async function openGameById(id) {
       else {
         const response = await fetch('/api/booking', {
           method: 'POST', headers: { 'Content-Type': 'application/json' }, cache: 'no-store',
-          body: JSON.stringify({ bookingId: id, initData: telegram?.initData }),
+          body: JSON.stringify({ bookingId: id, initData }),
         });
         const result = await response.json().catch(() => null);
         if (!response.ok || !result?.booking) throw new Error(result?.error ?? 'Игра недоступна.');
@@ -1471,10 +1537,11 @@ function showBooking(id) {
 
 async function request({ action, data, date: selectedDate }) {
   if (isDemo) return demoRequest({ action, data, date: selectedDate });
+  if (!initData) throw new Error('Не удалось получить данные для входа. Открой Letovo.Fit заново через бота.');
   const response = await fetch(action ? '/api/action' : '/api/state', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ date: selectedDate, action, data, initData: telegram?.initData }),
+    body: JSON.stringify({ date: selectedDate, action, data, initData }),
     cache: 'no-store',
   });
   const payload = await response.json().catch(() => null);
@@ -1526,7 +1593,7 @@ async function act(action, data, success, requestedDate = date) {
   syncTelegramSubmit();
   const version = ++loadNumber;
   const previousAwards = new Set((state.achievements ?? []).filter((item) => item.earnedAt).map((item) => item.id));
-  const disabled = [...document.querySelectorAll('button:not(:disabled), select[data-action="sport-skill"]:not(:disabled)')].filter((button) => button.closest('dialog, #mine-content, #friends-content, #notifications-content, #profile-content, #settings-content, #game-search'));
+  const disabled = [...document.querySelectorAll('button:not(:disabled), select[data-action="sport-skill"]:not(:disabled)')].filter((button) => button.closest('#dialog, #mine-content, #friends-content, #notifications-content, #profile-content, #settings-content, #game-search'));
   disabled.forEach((button) => { button.disabled = true; });
   try {
     const result = await request({ action, data, date: requestedDate });
@@ -1542,6 +1609,7 @@ async function act(action, data, success, requestedDate = date) {
     } else {
       await loadDay();
     }
+    if ($('finder-dialog').open && ['book', 'join', 'joinWaitlist'].includes(action)) $('finder-dialog').close();
     const newAwards = (state.achievements ?? []).filter((item) => item.earnedAt && !previousAwards.has(item.id));
     if (['played', 'finish'].includes(action) && newAwards.length) showAchievementUnlock(newAwards);
     else {
@@ -1552,7 +1620,7 @@ async function act(action, data, success, requestedDate = date) {
           && game.venueId === data.venueId && game.startMinute === data.startMinute && game.endMinute === data.endMinute);
         if (created) showShareGame(created.id);
       }
-      if (action === 'watchVenue' || action === 'removeWatch' || action === 'reschedule') setTab('mine');
+      if (action === 'watchVenue' || action === 'reschedule') setTab('mine');
     }
   } catch (error) {
     if (action === 'settings' && tab === 'profile') renderProfilePage();
@@ -1600,8 +1668,12 @@ function allowBot(onAllowed) {
   }
   try {
     if (botWriteAccess) complete(true);
-    else if (telegram?.requestWriteAccess) telegram.requestWriteAccess(complete);
-    else complete(false);
+    else if (typeof telegram?.requestWriteAccess === 'function') telegram.requestWriteAccess(complete);
+    else {
+      const explanation = 'Не удалось подключить функции Telegram. Открой Letovo.Fit заново через бота.';
+      if (appDialog.open) showDialogError(explanation);
+      else message(explanation);
+    }
   } catch {
     complete(false);
   }
@@ -1646,7 +1718,8 @@ document.addEventListener('click', (event) => {
   }
   switch (action) {
     case 'reschedule-game': showRescheduleForm(id); break;
-    case 'watch-venue': showWatchForm(); break;
+    case 'watch-venue': showWatchForm(dialogState?.watch); break;
+    case 'alternative-watch': if (dialogState?.alternative) showBookingForm(undefined, dialogState.alternative); break;
     case 'open-watch': void openWatchOffer(id); break;
     case 'remove-watch': void act('removeWatch', { watchId: id }, 'Подписка удалена'); break;
     case 'set-duration': {
@@ -1673,11 +1746,11 @@ document.addEventListener('click', (event) => {
     }
     case 'confirm-attendance': void act('confirmAttendance', { bookingId: id, attending: true, revision: Number(button.dataset.revision ?? 0) }, 'Участие подтверждено'); break;
     case 'ask-decline-attendance':
-      openDialog(`${dialogHead('Не сможешь прийти?')}<p class="dialog-p">Твоё место освободится, а организатор получит ответ. При необходимости можно будет подать новую заявку.</p><button class="danger" type="button" data-action="decline-attendance" data-id="${esc(id)}" data-revision="${Number(button.dataset.revision ?? 0)}">Не смогу, выйти из игры</button>`);
+      openDialog(`${dialogHead('Не сможешь прийти?')}<p class="dialog-p">Твоё место освободится. Если планы изменятся, можно будет подать новую заявку.</p><button class="danger" type="button" data-action="decline-attendance" data-id="${esc(id)}" data-revision="${Number(button.dataset.revision ?? 0)}">Не смогу, выйти из игры</button>`);
       break;
-    case 'decline-attendance': void act('confirmAttendance', { bookingId: id, attending: false, revision: Number(button.dataset.revision ?? 0) }, 'Организатор уведомлён. Твоё место свободно.'); break;
+    case 'decline-attendance': void act('confirmAttendance', { bookingId: id, attending: false, revision: Number(button.dataset.revision ?? 0) }, 'Ты вышел из игры. Место свободно.'); break;
     case 'ask-finish':
-      openDialog(`${dialogHead('Закончили раньше?')}<p class="dialog-p">Площадка станет свободной сейчас. Сыгранное время сохранится в твоём прогрессе, участники получат уведомление.</p><button class="action" type="button" data-action="finish-game" data-id="${esc(id)}">Завершить игру и освободить площадку</button>`);
+      openDialog(`${dialogHead('Закончили раньше?')}<p class="dialog-p">Площадка станет свободной сейчас. В прогресс запишем только сыгранное время.</p><button class="action" type="button" data-action="finish-game" data-id="${esc(id)}">Завершить игру и освободить площадку</button>`);
       break;
     case 'finish-game': void act('finish', { bookingId: id }, 'Игра завершена. Площадка свободна.'); break;
     case 'ask-extend':
@@ -1695,17 +1768,15 @@ document.addEventListener('click', (event) => {
     case 'close-dialog': appDialog.close(); break;
     case 'retry': void loadDay(true); break;
     case 'find-game': {
-      setTab('map');
-      const search = $('game-search');
-      search.open = true;
-      search.querySelector('summary').focus();
+      if (tab !== 'map') setTab('map');
+      gameSearch.open();
       break;
     }
     case 'pick-range': showBookingForm(); break;
     case 'show-next-game': void showNextGame(id, button); break;
     case 'repeat-booking': repeatBooking(id); break;
     case 'ask-cancel':
-      openDialog(`${dialogHead('Отменить бронь?')}<p class="dialog-p">Это время снова станет свободным. Участники и ожидающие получат сообщение об отмене.</p><button class="danger" data-action="cancel-booking" data-id="${esc(id)}">Да, отменить бронь</button>`);
+      openDialog(`${dialogHead('Отменить бронь?')}<p class="dialog-p">Это время снова станет свободным. ${isDemo ? 'В демо сообщения не отправляются.' : state.botAvailable ? 'Бот предупредит тех, кто включил уведомления.' : 'Сейчас бот недоступен. Предупреди участников об отмене.'}</p><button class="danger" data-action="cancel-booking" data-id="${esc(id)}">Да, отменить бронь</button>`);
       break;
     case 'cancel-booking': void act('cancel', { bookingId: id }, 'Бронь отменена'); break;
     case 'join': void act('join', { bookingId: id }, 'Заявка отправлена'); break;
@@ -1771,7 +1842,7 @@ document.addEventListener('submit', (event) => {
       || startMinute >= endMinute || endMinute - startMinute > bookingDurationLimit(game.venueId) || timeAt(targetDate,startMinute) <= Date.now()) {
       showDialogError('Выбери будущее время с 09:00 до 21:00 в пределах двух недель и лимита площадки.'); return;
     }
-    void act('reschedule', { bookingId: game.id, date: targetDate, startMinute, endMinute, revision: dialogState.revision }, 'Игра перенесена. Состав сохранён, участникам отправлено новое время.', targetDate);
+    void act('reschedule', { bookingId: game.id, date: targetDate, startMinute, endMinute, revision: dialogState.revision }, 'Игра перенесена. Состав сохранён.', targetDate);
     return;
   }
   if (event.target.id === 'venue-watch-form') {
@@ -1786,7 +1857,7 @@ document.addEventListener('submit', (event) => {
       showDialogError('Укажи дату, будущее окно с 09:00 до 21:00 и длительность, которая в него помещается.'); return;
     }
     const submit = () => void act('watchVenue', data, 'Подписка создана. Проверяем свободное время.', data.date);
-    if (isDemo || botWriteAccess) submit(); else allowBot(submit);
+    if (!watchInTelegram() || botWriteAccess) submit(); else allowBot(submit);
     return;
   }
   if (event.target.id === 'profile-name-form') {
@@ -1868,21 +1939,69 @@ $('pins').innerHTML = VENUES.map((place) => {
     <span class="pin-icon">${icon(place.icon)}</span><span class="pin-name">${esc(place.shortName)}</span></button>`;
 }).join('');
 $('mode').hidden = !isDemo;
-void drawSatelliteCampus($('campus')).catch(() => message('Не удалось загрузить спутниковую карту. Выбери «Схема» в настройках.'));
 let savedMapStyle = 'satellite';
 try { savedMapStyle = localStorage.getItem('letovo-fit-map-style') ?? 'satellite'; } catch {}
 setMapStyle(savedMapStyle, false);
 const mapViewport = $('map-viewport');
-setMapWidth(Math.max(mapViewport.clientWidth, 860) * MAP_WORLD_SCALE);
-mapViewport.scrollTo({ left: $('map-pan').offsetWidth * MAP_CENTER.x - mapViewport.clientWidth / 2, top: $('map-pan').offsetHeight * MAP_CENTER.y - mapViewport.clientHeight / 2, behavior: 'instant' });
+resizeMap();
 mountMapGestures(mapViewport, { map: $('map-pan'), setWidth: setMapWidth, minWidthScale: MAP_WORLD_SCALE, getMinWidth: minimumMapWidth, maxWidth: 1600 * MAP_WORLD_SCALE });
+mapViewport.addEventListener('pointermove', () => {
+  if (mapViewport.classList.contains('is-dragging')) mapTouched = true;
+});
+mapViewport.addEventListener('wheel', () => { mapTouched = true; }, { passive: true });
+mapViewport.addEventListener('keydown', event => {
+  if (event.ctrlKey || event.metaKey || event.altKey) return;
+  if (event.key.startsWith('Arrow')) mapTouched = true;
+  if (!['+', '=', '-', '0'].includes(event.key)) return;
+  event.preventDefault();
+  const width = $('map-pan').offsetWidth;
+  zoomMap(event.key === '0' ? 0 : event.key === '-' ? -width / 5 : width / 4);
+});
+mapViewport.addEventListener('dblclick', event => {
+  if (event.target.closest('button') || event.button !== 0) return;
+  event.preventDefault();
+  const bounds = mapViewport.getBoundingClientRect();
+  const width = $('map-pan').offsetWidth;
+  zoomMap(width > minimumMapWidth() + 1 ? 0 : width * .8, {
+    x: event.clientX - bounds.left, y: event.clientY - bounds.top,
+  });
+});
 const mapSizeObserver = new ResizeObserver(queueMapResize);
 for (const element of [mapViewport, document.querySelector('.top-bar'), $('next-game'), $('game-search'), document.querySelector('.dock-wrap')]) mapSizeObserver.observe(element);
 window.addEventListener('resize', queueMapResize);
 window.visualViewport?.addEventListener('resize', queueMapResize);
-telegram?.onEvent?.('viewportChanged', queueMapResize);
+connectTelegram();
+if (!telegram) $('telegram-sdk').addEventListener('load', () => {
+  telegram = window.Telegram?.WebApp;
+  if (!telegram) return;
+  const session = telegramSession(telegram, location.hash, window.TelegramWebviewProxy);
+  if (session.isDemo) return;
+  if (isDemo) {
+    // A late SDK can restore a client session without the URL fragment.
+    // Discard the demo before accepting any authenticated action.
+    appDialog.close();
+    setTab('map');
+    state = blank;
+    stateDate = null;
+    date = today();
+    $('mode').hidden = true;
+    $('next-game').hidden = true;
+    isDemo = false;
+  }
+  botWriteAccess = Boolean(telegram.initDataUnsafe?.user?.allows_write_to_pm);
+  connectTelegram();
+  if (!initData) {
+    initData = session.initData;
+    startParam = session.startParam;
+    pendingInvitationId = invitationFromUrl();
+    void loadDay(true);
+  }
+}, { once: true });
 queueMapResize();
-const gameSearch = mountGameSearch($('game-search'), {
+const gameSearch = mountGameSearch($('finder-dialog'), {
+  onToggle: () => { resetBackButton(); flushStreakCelebration(); scheduleGameRefresh(); },
+  showGame: showBooking,
+  watchVenue: showWatchForm,
   getSnapshot: () => ({ date, stateDate, state, hasError: !$('error-bar').hidden }),
   chooseDate: (next) => next === date && !$('error-bar').hidden ? void loadDay(true) : chooseDate(next),
   openBooking: ({ venueId, startMinute, endMinute }) => {
@@ -1901,7 +2020,7 @@ scheduleDrawer = mountScheduleDrawer({sheet:schedule, handle:document.querySelec
   isEnabled:() => document.body.classList.contains('schedule-open'), onClose:closeSchedule});
 
 function flushStreakCelebration() {
-  if (pendingStreakCelebration === null || appDialog.open) return;
+  if (pendingStreakCelebration === null || appDialog.open || $('finder-dialog').open) return;
   const weeks = pendingStreakCelebration;
   pendingStreakCelebration = null;
   showStreakGrowth({badge:$('streak'),countNode:$('streak-count'),banner:$('streak-celebration'),valueNode:$('streak-celebration-value'),

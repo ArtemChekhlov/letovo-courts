@@ -1,3 +1,4 @@
+import { publicFiles } from './assets.mjs';
 import { mkdir, readFile, readdir, writeFile, copyFile } from 'node:fs/promises';
 
 const root = new URL('../', import.meta.url);
@@ -7,17 +8,12 @@ await mkdir(new URL('server/', output), { recursive: true });
 await mkdir(new URL('.openai/drizzle/meta/', output), { recursive: true });
 await copyFile(new URL('.openai/hosting.json', root), new URL('.openai/hosting.json', output));
 
-const assetFiles = (await readdir(new URL('public/', root))).filter((name) => /\.(html|css|mjs)$/.test(name)).sort();
-const files = await Promise.all(assetFiles.map(async (name) => [`/${name}`, await read(`public/${name}`)]));
-files.push(['/brand/letovofit-avatar.png', { base64: (await readFile(new URL('public/brand/letovofit-avatar.png', root))).toString('base64'), type: 'image/png' }]);
-files.push(['/maps/letovo-satellite.jpg', { base64: (await readFile(new URL('public/maps/letovo-satellite.jpg', root))).toString('base64'), type: 'image/jpeg' }]);
-for (const name of ['letovo-schematic-flat.jpg', 'letovo-satellite-upscaled.jpg', 'letovo-original.png', 'letovo-detail.png', 'letovo-marker-repair.jpg']) {
-  files.push([`/maps/${name}`, { base64: (await readFile(new URL(`public/maps/${name}`, root))).toString('base64'), type: name.endsWith('.png') ? 'image/png' : 'image/jpeg' }]);
-}
-for (const style of ['schematic','satellite']) for (const quadrant of ['nw','ne','sw','se']) {
-  const name = `letovo-${style}-hd-${quadrant}.jpg`;
-  files.push([`/maps/${name}`, {base64:(await readFile(new URL(`public/maps/${name}`, root))).toString('base64'),type:'image/jpeg'}]);
-}
+
+const files = await Promise.all([...publicFiles].map(async ([path, { url, type, binary }]) => {
+  const bytes = await readFile(url);
+  return [path, binary ? { base64: bytes.toString('base64'), type } : bytes.toString('utf8')];
+}));
+
 // Hosting accepts a single module. Keep dependencies explicit and reject missing
 // modules before removing imports, otherwise source-only tests can pass while
 // deployed handlers refer to undefined functions.

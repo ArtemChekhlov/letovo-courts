@@ -5,3 +5,13 @@
 node_modules/
 dist/
 outputs/
+.data/
+*.sqlite
+*.sqlite-*
+*.db
+*.db-*
+.courts-env*
+.courts-stage-*/
+*.env
+*.pem
+*.key

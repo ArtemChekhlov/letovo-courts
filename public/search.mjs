@@ -1,242 +1,316 @@
-import { mountDateTimeControls } from './date-time-controls.mjs';
-import { CLOSE_MINUTE, MINUTE_MS, OPEN_MINUTE, VENUES, bookingDurationLimit, isDateKey, moveDate, timeAt, today } from './domain.mjs';
+import { CLOSE_MINUTE, MAX_ACTIVE_BOOKINGS, MINUTE_MS, OPEN_MINUTE, SPORTS, VENUES, freePeriods, isDateKey, moveDate, skillLevelName, timeAt, today } from './domain.mjs';
+import { durationText, timeMinutes, timeValue } from './date-time-controls.mjs';
+import { mountScheduleDrawer } from './schedule-drawer.mjs';
 
-const venueSports = new Map(VENUES.map((venue) => [venue.id, venue.sport.split(' · ')]));
-const sports = [...new Set([...venueSports.values()].flat())];
-const minuteText = (minute) => `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`;
-const intervalText = (start, end) => `${minuteText(start)}–${minuteText(end)}`;
+const venues = new Map(VENUES.map(place => [place.id, place]));
 const byStart = (a, b) => a.startMinute - b.startMinute;
 const overlaps = (a, b) => a.startMinute < b.endMinute && b.startMinute < a.endMinute;
-
-function readMinute(value) {
-  if (!/^\d{2}:\d{2}$/.test(value ?? '')) return NaN;
-  return Number(value.slice(0, 2)) * 60 + Number(value.slice(3));
-}
+const dateLabel = new Intl.DateTimeFormat('ru-RU', { day: 'numeric', month: 'short', timeZone: 'UTC' });
+const icon = name => `<span class="icon" aria-hidden="true">${name}</span>`;
 
 function availableSeats(booking) {
   if (booking.seatsLeft !== undefined) return booking.seatsLeft;
   return Number.isInteger(booking.maxParticipants) && Number.isInteger(booking.participantCount)
-    ? Math.max(0, booking.maxParticipants - booking.participantCount)
-    : null;
+    ? Math.max(0, booking.maxParticipants - booking.participantCount) : null;
 }
 
 export function findGameOptions(criteria, state, now = Date.now()) {
-  const { date, sport, startMinute, endMinute, duration } = criteria;
+  const { date, sport, startMinute, endMinute, duration, friendsOnly, myLevel } = criteria;
   const earliest = Math.max(startMinute, OPEN_MINUTE, Math.floor((now - timeAt(date, 0)) / MINUTE_MS) + 1);
   const latest = Math.min(endMinute, CLOSE_MINUTE);
-  const venues = VENUES.filter((venue) => !sport || venueSports.get(venue.id).includes(sport));
-  const venueIds = new Set(venues.map((venue) => venue.id));
-  const bookings = state.bookings.filter((booking) => booking.date === date);
-  const mine = state.mine.filter((booking) => booking.date === date);
+  const places = VENUES.filter(venue => !sport || venue.sport === sport);
+  const ids = new Set(places.map(place => place.id));
+  const bookings = state.bookings.filter(booking => booking.date === date);
+  const mine = state.mine.filter(booking => booking.date === date);
+  const atLimit = state.mine.filter(game => game.relation === 'mine' && timeAt(game.date, game.endMinute) > now).length >= MAX_ACTIVE_BOOKINGS;
   const free = [];
-
-  function addFree(venue, start, gapEnd) {
-    const limit = bookingDurationLimit(venue.id);
-    if (duration > limit) return;
-    const neighbors = mine.filter((booking) => booking.relation === 'mine' && booking.venueId === venue.id);
-    for (let candidate = start; candidate + duration <= gapEnd; candidate += 1) {
-      let left = candidate;
-      let right = candidate + duration;
-      for (let pass = 0; pass < neighbors.length; pass += 1) {
-        for (const booking of neighbors) {
-          if (booking.startMinute <= right + 15 && booking.endMinute >= left - 15) {
-            left = Math.min(left, booking.startMinute);
-            right = Math.max(right, booking.endMinute);
-          }
-        }
-      }
-      if (right - left <= limit) {
-        free.push({ venueId: venue.id, startMinute: candidate, endMinute: candidate + duration, freeEnd: gapEnd });
-        return;
-      }
-    }
+  if (!atLimit) for (const venue of places) {
+    const window = { venueId: venue.id, date, startMinute, endMinute, minDuration: duration };
+    for (const option of freePeriods(window, bookings, mine, now)) free.push({ venueId: venue.id, ...option });
   }
-
-  for (const venue of venues) {
-    const blocks = [...mine, ...bookings.filter((booking) => booking.venueId === venue.id)].sort(byStart);
-    let cursor = earliest;
-    for (const block of blocks) {
-      const gapEnd = Math.min(block.startMinute, latest);
-      if (gapEnd - cursor >= duration) addFree(venue, cursor, gapEnd);
-      cursor = Math.max(cursor, block.endMinute);
-      if (cursor >= latest) break;
-    }
-    if (latest - cursor >= duration) addFree(venue, cursor, latest);
-  }
-
-  const open = bookings.filter((booking) => venueIds.has(booking.venueId)
-    && booking.visibility === 'open' && booking.relation !== 'mine'
-    && !booking.myRequest && !booking.myWaitlist && availableSeats(booking) !== 0
-    && booking.startMinute >= earliest && booking.endMinute <= latest
-    && !mine.some((commitment) => overlaps(commitment, booking)));
-
-  return { free: free.sort(byStart), open: open.sort(byStart) };
+  const open = bookings.filter(game => ids.has(game.venueId)
+    && game.visibility === 'open' && game.relation !== 'mine'
+    && (!friendsOnly || game.relation === 'friend')
+    && (!myLevel || !game.skillLevel || game.skillLevel === 'any'
+      || state.profile?.sportsSkills?.[venues.get(game.venueId).sport] === game.skillLevel)
+    && !game.myRequest && !game.myWaitlist && availableSeats(game) !== 0
+    && game.startMinute >= earliest && game.endMinute <= latest
+    && !mine.some(commitment => overlaps(commitment, game)));
+  return { free: free.sort(byStart), open: open.sort(byStart), atLimit };
 }
 
-function resultRow(title, lines, button) {
-  const row = document.createElement('div');
-  row.className = 'game-search__row';
-  const details = document.createElement('div');
-  const name = document.createElement('strong');
-  name.textContent = title;
-  details.append(name);
-  for (const line of lines.filter(Boolean)) {
-    const note = document.createElement('small');
-    note.textContent = line;
-    details.append(note);
-  }
-  row.append(details, button);
-  return row;
-}
-
-function resultButton(label, accessibleLabel, style) {
-  const button = document.createElement('button');
-  button.type = 'button';
-  button.className = style;
-  button.textContent = label;
-  button.setAttribute('aria-label', accessibleLabel);
-  return button;
-}
-
-export function mountGameSearch(container, { getSnapshot, chooseDate, openBooking }) {
-  container.innerHTML = `<summary class="game-search__summary">
-      <span class="game-search__glyph icon" aria-hidden="true">schedule</span>
-      <span>Где поиграть?</span><span class="game-search__chevron icon" aria-hidden="true">chevron_right</span>
-    </summary>
-    <div class="game-search__body">
-      <form class="game-search__form" novalidate>
-        <label>Вид спорта<select name="sport"><option value="">Любой</option>${sports.map((sport) => `<option>${sport}</option>`).join('')}</select></label>
-        <label>День<input type="date" name="day" required></label>
-        <label>Не раньше · МСК<input type="time" name="start" min="${minuteText(OPEN_MINUTE)}" max="${minuteText(CLOSE_MINUTE)}" value="${minuteText(OPEN_MINUTE)}" required></label>
-        <label>Не позже · МСК<input type="time" name="end" min="${minuteText(OPEN_MINUTE)}" max="${minuteText(CLOSE_MINUTE)}" value="${minuteText(CLOSE_MINUTE)}" required></label>
-        <label>Своя игра, минут<input type="number" name="duration" inputmode="numeric" min="1" max="180" value="60" required></label>
-        <button type="submit" class="action">Найти</button>
-      </form>
-      <p class="game-search__status" role="status"></p>
-      <div class="game-search__results" hidden>
-        <section><h3>Свободное время</h3><div class="game-search__free"></div></section>
-        <section><h3>Открытые игры</h3><div class="game-search__open"></div></section>
+const finderMarkup = `
+  <div class="finder-shade"></div>
+  <section class="finder-sheet">
+    <header class="finder-header">
+      <div class="finder-handle" aria-hidden="true"></div>
+      <h2 id="finder-title">Где поиграть?</h2>
+      <button type="button" class="plain finder-reset">Сбросить</button>
+      <button type="button" class="plain finder-close" aria-label="Закрыть поиск">${icon('close')}</button>
+    </header>
+    <div class="finder-body">
+      <div class="finder-modes" role="group" aria-label="Что ищем">
+        <button type="button" data-mode="free">Своя игра</button>
+        <button type="button" data-mode="open">Открытые игры</button>
       </div>
-    </div>`;
+      <div class="finder-sports" role="group" aria-label="Вид спорта">
+        <button type="button" data-sport="">${icon('sports')}Все виды</button>
+        ${SPORTS.map(sport => `<button type="button" data-sport="${sport.name}">${icon(sport.icon)}${sport.name}</button>`).join('')}
+      </div>
+      <div class="finder-days" role="group" aria-label="День игры">
+        <button type="button" data-day="0">Сегодня</button>
+        <button type="button" data-day="1">Завтра</button>
+        <label>${icon('calendar_month')}<span></span><input type="date" name="day" aria-label="Выбрать дату игры" required></label>
+      </div>
+      <div class="finder-fields">
+        <label>С <input lang="ru" type="time" name="start" aria-label="Не раньше, МСК" value="09:00" min="09:00" max="21:00" required></label>
+        <label>До <input lang="ru" type="time" name="end" aria-label="Не позже, МСК" value="21:00" min="09:00" max="21:00" required></label>
+        <label class="finder-minutes"><input type="number" name="duration" inputmode="numeric" aria-label="Длительность в минутах" min="1" max="180" value="60" required> мин</label>
+      </div>
+      <div class="finder-lengths" role="group" aria-label="Длительность игры">
+        ${[30,60,90,120,180].map(value => `<button type="button" data-length="${value}">${durationText(value)}</button>`).join('')}
+      </div>
+      <div class="finder-join" hidden>
+        <button type="button" data-filter="friendsOnly">${icon('group')}Только друзья</button>
+        <button type="button" data-filter="myLevel">${icon('stars')}Мой уровень</button>
+      </div>
+      <div class="finder-heading"><h3></h3><span>МСК</span></div>
+      <p class="finder-status" role="status"></p>
+      <div class="finder-results"></div>
+    </div>
+  </section>`;
 
-  const form = container.querySelector('form');
-  const dayField = form.elements.namedItem('day');
-  const dateTimeControls = mountDateTimeControls(form);
-  const status = container.querySelector('.game-search__status');
-  const results = container.querySelector('.game-search__results');
-  const freeList = container.querySelector('.game-search__free');
-  const openList = container.querySelector('.game-search__open');
-  let criteria;
-  let dayEdited = false;
+function element(tag, className, text) {
+  const node = document.createElement(tag);
+  node.className = className;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
 
-  function showStatus(message, invalid = false, announceOnly = false) {
+function placeLabel(venue, note) {
+  const heading = element('div', 'finder-place');
+  const glyph = element('span', 'icon', venue.icon);
+  glyph.style.setProperty('--sport', venue.color);
+  glyph.setAttribute('aria-hidden', 'true');
+  const copy = element('div', 'finder-copy');
+  copy.append(element('strong', '', venue.name));
+  if (note) copy.append(element('small', '', note));
+  heading.append(glyph, copy);
+  return heading;
+}
+
+export function mountGameSearch(dialog, { getSnapshot, chooseDate, openBooking, showGame, watchVenue, onToggle }) {
+  dialog.innerHTML = finderMarkup;
+  const get = selector => dialog.querySelector(selector);
+  const body = get('.finder-body');
+  const day = get('[name=day]');
+  const start = get('[name=start]'), end = get('[name=end]'), duration = get('[name=duration]');
+  const status = get('.finder-status'), results = get('.finder-results');
+  const header = get('.finder-heading h3');
+  const close = () => dialog.close();
+  const drawer = mountScheduleDrawer({ sheet: get('.finder-sheet'), handle: get('.finder-handle'),
+    dragArea: get('.finder-header'), backdrop: get('.finder-shade'), isEnabled: () => dialog.open, onClose: close });
+  const filters = { mode: 'free', sport: '', friendsOnly: false, myLevel: false };
+
+  function press(selector, predicate) {
+    for (const button of dialog.querySelectorAll(selector)) button.setAttribute('aria-pressed', String(predicate(button.dataset)));
+  }
+
+  function empty(message, cta, click, error = false) {
     status.textContent = message;
-    status.classList.toggle('is-error', invalid);
-    status.classList.toggle('is-announcement', announceOnly);
+    status.className = 'finder-status is-visible' + (error ? ' is-error' : '');
+    results.replaceChildren();
+    if (cta) addAction(cta, click);
+  }
+
+  function addAction(label, click) {
+    const button = element('button', 'secondary', label);
+    button.type = 'button';
+    button.addEventListener('click', click);
+    results.append(button);
+  }
+
+  function selectDay(value) {
+    day.value = value;
+    if (isDateKey(value) && value >= today() && value <= moveDate(today(),14)) chooseDate(value);
+    render();
+  }
+
+  function addFree(groups) {
+    for (const [id, options] of groups) {
+      const place = venues.get(id);
+      const row = element('section', 'finder-row');
+      row.append(placeLabel(place));
+      const times = element('div', 'finder-times');
+      for (const option of options) {
+        const interval = timeValue(option.startMinute) + '–' + timeValue(option.endMinute);
+        const button = element('button', 'finder-time', interval);
+        button.type = 'button';
+        button.setAttribute('aria-label', `Забронировать · ${place.name} · ${interval}`);
+        button.dataset.result = `${id}-${option.startMinute}`;
+        button.addEventListener('click', () => {
+          if (timeAt(day.value, option.startMinute) <= Date.now()) return render();
+          openBooking(option);
+        });
+        times.append(button);
+      }
+      row.append(times);
+      results.append(row);
+    }
+  }
+
+  function addGames(games) {
+    for (const game of games) {
+      const place = venues.get(game.venueId);
+      const button = element('button', 'finder-row finder-game');
+      button.type = 'button';
+      button.dataset.result = game.id;
+      const host = game.host?.name || (game.host?.username ? '@' + game.host.username : '');
+      const seats = availableSeats(game);
+      const note = [host, seats == null ? '' : `Мест: ${seats}`].filter(Boolean).join(' · ');
+      button.append(placeLabel(place, note));
+      const time = element('strong', 'finder-range', timeValue(game.startMinute) + '–' + timeValue(game.endMinute));
+      const badges = element('div', 'finder-badges');
+      if (game.relation === 'friend') badges.append(element('span', 'is-friend', 'Друг'));
+      badges.append(element('span', '', skillLevelName(game.skillLevel, true, place.sport)));
+      if (game.gameFormat === 'competitive') badges.append(element('span', '', 'Соревнование'));
+      button.append(time, badges);
+      button.addEventListener('click', () => {
+        if (timeAt(day.value, game.startMinute) <= Date.now()) return render();
+        showGame(game.id);
+      });
+      results.append(button);
+    }
   }
 
   function render() {
-    const { date, stateDate, state, hasError } = getSnapshot();
+    if (!dialog.open) return;
+    const { state, stateDate, date, hasError } = getSnapshot();
     const current = today();
-    dayField.min = current;
-    dayField.max = moveDate(current, 14);
-    if (!criteria && !dayEdited) dayField.value = date < current ? current : date;
-    dateTimeControls?.refresh();
-    if (!criteria) return;
-    if (date !== criteria.date) {
-      results.hidden = true;
-      showStatus('Нажми «Найти», чтобы обновить результаты.');
-      return;
+    day.min = current;
+    day.max = moveDate(current, 14);
+    const own = filters.mode === 'free';
+    const criteria = { ...filters, date: day.value, startMinute: timeMinutes(start.value),
+      endMinute: timeMinutes(end.value), duration: Number(duration.value) };
+    const customDay = day.value !== current && day.value !== moveDate(current, 1);
+    get('.finder-days label span:not(.icon)').textContent = customDay && isDateKey(day.value)
+      ? dateLabel.format(new Date(day.value + 'T12:00:00Z')) : 'Дата';
+    get('.finder-days label').classList.toggle('is-selected', customDay);
+    get('.finder-minutes').hidden = !own;
+    get('.finder-lengths').hidden = !own;
+    get('.finder-join').hidden = own;
+    const levels = state.profile?.sportsSkills ?? {};
+    const hasLevel = filters.sport ? Boolean(levels[filters.sport]) : Object.keys(levels).length > 0;
+    if (!hasLevel) { filters.myLevel = false; criteria.myLevel = false; }
+    get('[data-filter=myLevel]').hidden = !hasLevel;
+    press('[data-mode]', data => filters.mode === data.mode);
+    press('[data-sport]', data => filters.sport === data.sport);
+    press('[data-day]', data => day.value === moveDate(current, Number(data.day)));
+    press('[data-length]', data => duration.value === data.length);
+    press('[data-filter]', data => filters[data.filter]);
+    header.textContent = own ? 'Свободное время' : 'К кому присоединиться';
+    if (!isDateKey(day.value) || day.value < current || day.value > day.max) {
+      return empty('Выбери дату в ближайшие две недели.', 'Сегодня', () => selectDay(current), true);
     }
-    if (stateDate !== date || !state.profile) {
-      results.hidden = true;
-      showStatus(hasError ? 'Расписание недоступно. Попробуй ещё раз.' : 'Загружаем расписание…', hasError);
-      return;
+    if (!(criteria.startMinute >= OPEN_MINUTE && criteria.endMinute <= CLOSE_MINUTE && criteria.startMinute < criteria.endMinute)) {
+      return empty('Выбери промежуток с 09:00 до 21:00. Конец должен быть позже начала.', 'Весь день', allDay, true);
     }
-
-    const { free, open } = findGameOptions(criteria, state);
-    const focused = results.contains(document.activeElement) ? document.activeElement.dataset.searchResult : null;
-    const venue = (id) => VENUES.find((item) => item.id === id);
-    freeList.replaceChildren(...free.map((option) => {
-      const title = venue(option.venueId).name;
-      const interval = intervalText(option.startMinute, option.endMinute);
-      const button = resultButton('Забронировать', `Забронировать ${title}, ${interval}`, 'action');
-      button.dataset.searchResult = `free:${option.venueId}:${option.startMinute}:${option.endMinute}`;
-      button.addEventListener('click', () => {
-        if (timeAt(criteria.date, option.startMinute) <= Date.now()) {
-          render();
-          showStatus('Это время уже началось. Выбери другой промежуток.');
-          return;
-        }
-        openBooking(option);
+    if (own && (!Number.isInteger(criteria.duration) || criteria.duration < 1 || criteria.duration > 180)) {
+      return empty('Укажи длительность от 1 до 180 минут.', null, null, true);
+    }
+    if (hasError) return empty('Расписание не загрузилось.', 'Обновить', () => selectDay(day.value), true);
+    if (date !== day.value || stateDate !== day.value || !state.profile) return empty('Загружаем расписание…');
+    const { free, open, atLimit } = findGameOptions(criteria, state);
+    if (own && atLimit) return empty('У тебя уже три активные брони. Можно присоединиться к чужой игре.', 'К открытым играм', () => changeMode('open'));
+    if (own && !free.length && criteria.duration > criteria.endMinute - criteria.startMinute) {
+      const length = criteria.endMinute - criteria.startMinute;
+      return empty('Игра длиннее выбранного промежутка.', 'Играть ' + durationText(length), () => setDuration(length));
+    }
+    if (!own && !open.length && (filters.friendsOnly || filters.myLevel)) {
+      return empty('По этим условиям игр нет.', 'Показать все уровни и игроков', () => {
+        filters.friendsOnly = filters.myLevel = false;
+        render();
       });
-      const freeUntil = option.freeEnd > option.endMinute ? `Подходит время до ${minuteText(option.freeEnd)}` : '';
-      return resultRow(title, [interval, freeUntil], button);
-    }));
-    openList.replaceChildren(...open.map((booking) => {
-      const title = venue(booking.venueId).name;
-      const interval = intervalText(booking.startMinute, booking.endMinute);
-      const button = resultButton('Подать заявку', `Подать заявку на игру, ${title}, ${interval}`, 'secondary');
-      button.dataset.action = 'join';
-      button.dataset.id = booking.id;
-      button.dataset.searchResult = `open:${booking.id}`;
-      const host = booking.host?.username ? `@${booking.host.username}` : booking.host?.name;
-      const remaining = availableSeats(booking);
-      const subtitle = [interval, host].filter(Boolean).join(' · ');
-      const sportNote = criteria.sport && venueSports.get(booking.venueId).length > 1 ? 'Вид спорта не указан' : '';
-      return resultRow(title, [subtitle, remaining === null ? '' : `Свободных мест — ${remaining}`, sportNote], button);
-    }));
-
-    if (!free.length) freeList.innerHTML = '<p class="hint">На это время свободных площадок нет.</p>';
-    if (!open.length) openList.innerHTML = '<p class="hint">Подходящих открытых игр пока нет.</p>';
-    showStatus(`Свободных промежутков — ${free.length}. Открытых игр — ${open.length}.`, false, true);
-    results.hidden = false;
+    }
+    if (own ? !free.length : !open.length) {
+      const nextDay = day.value < day.max;
+      const explanation = timeAt(day.value, criteria.endMinute) <= Date.now() ? 'Это время уже прошло.'
+        : own ? 'Подходящего времени нет. Учли и твои игры.' : 'Открытых игр со свободными местами на это время нет.';
+      empty(explanation, nextDay ? 'Следующий день' : 'Изменить условия', () => nextDay ? selectDay(moveDate(day.value, 1)) : reset());
+      const venue = VENUES.find(place => place.sport === filters.sport);
+      if (own && venue && timeAt(criteria.date, criteria.endMinute - criteria.duration) > Date.now()) {
+        addAction('Сообщить, если освободится', () => watchVenue({
+          venueId: venue.id, date: criteria.date, startMinute: criteria.startMinute,
+          endMinute: criteria.endMinute, minDuration: criteria.duration,
+        }));
+      }
+      return;
+    }
+    const focused = results.contains(document.activeElement) ? document.activeElement.dataset.result : null;
+    results.replaceChildren();
+    status.className = 'finder-status';
+    if (own) {
+      const groups = new Map();
+      for (const option of free) {
+        if (!groups.has(option.venueId)) groups.set(option.venueId, []);
+        groups.get(option.venueId).push(option);
+      }
+      status.textContent = `Свободных площадок — ${groups.size}.`;
+      addFree(groups);
+    } else {
+      status.textContent = `Подходящих игр — ${open.length}.`;
+      addGames(open);
+    }
     if (focused) {
-      const sameResult = [...results.querySelectorAll('[data-search-result]')].find((button) => button.dataset.searchResult === focused);
-      (sameResult ?? form.querySelector('button[type="submit"]')).focus({ preventScroll: true });
+      const target = Array.from(results.querySelectorAll('[data-result]')).find(b => b.dataset.result === focused);
+      (target ?? get('.finder-close')).focus({ preventScroll: true });
     }
   }
 
-  form.addEventListener('input', (event) => {
-    if (event.target === dayField) dayEdited = true;
-    if (criteria) {
-      criteria = null;
-      dayEdited = true;
-      results.hidden = true;
+  function setDuration(minutes) { duration.value = String(minutes); render(); }
+  function allDay() { start.value = timeValue(OPEN_MINUTE); end.value = timeValue(CLOSE_MINUTE); render(); }
+  function changeMode(next) { filters.mode = next; render(); }
+  function reset() {
+    filters.sport = '';
+    filters.friendsOnly = filters.myLevel = false;
+    duration.value = '60';
+    body.scrollTop = 0;
+    allDay();
+    selectDay(today());
+  }
+  function open() {
+    if (dialog.open) return;
+    const { date, state } = getSnapshot();
+    day.value = date < today() ? today() : date;
+    if (!dialog.dataset.used) {
+      duration.value = String(state.profile?.bookingPreferences?.duration || 60);
+      dialog.dataset.used = 'true';
     }
-    showStatus('');
-  });
-
-  form.addEventListener('submit', (event) => {
-    event.preventDefault();
-    const fields = new FormData(form);
-    const next = {
-      date: fields.get('day'),
-      sport: fields.get('sport'),
-      startMinute: readMinute(fields.get('start')),
-      endMinute: readMinute(fields.get('end')),
-      duration: Number(fields.get('duration')),
-    };
-    const current = today();
-    let error;
-    if (!isDateKey(next.date) || next.date < current || next.date > moveDate(current, 14)) {
-      error = 'Выбери день в ближайшие две недели.';
-    } else if (!(next.startMinute >= OPEN_MINUTE && next.endMinute <= CLOSE_MINUTE && next.startMinute < next.endMinute)) {
-      error = 'Укажи промежуток с 09:00 до 21:00 по Москве.';
-    } else if (!Number.isInteger(next.duration) || next.duration <= 0 || next.duration > next.endMinute - next.startMinute) {
-      error = 'Укажи длительность в минутах, которая помещается в выбранный промежуток.';
-    }
-    if (error) {
-      criteria = null;
-      results.hidden = true;
-      showStatus(error, true);
-      return;
-    }
-    criteria = next;
-    chooseDate(next.date);
+    dialog.showModal();
+    get('.finder-close').focus({ preventScroll: true });
+    body.scrollTop = 0;
     render();
-  });
+    drawer.enter();
+    onToggle();
+  }
 
-  render();
-  return { render };
+  dialog.addEventListener('click', event => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    const data = button.dataset;
+    if (data.mode) changeMode(data.mode);
+    if (data.sport !== undefined) { filters.sport = data.sport; render(); }
+    if (data.filter) { filters[data.filter] = !filters[data.filter]; render(); }
+    if (data.day) selectDay(moveDate(today(), Number(data.day)));
+    if (data.length) setDuration(data.length);
+  });
+  dialog.addEventListener('input', event => {
+    if (event.target === day) selectDay(day.value);
+    else render();
+  });
+  get('.finder-reset').addEventListener('click', reset);
+  get('.finder-close').addEventListener('click', close);
+  get('.finder-shade').addEventListener('click', close);
+  dialog.addEventListener('close', () => { drawer.reset(); onToggle(); });
+  return { open, render };
 }

@@ -11,6 +11,7 @@ const types = {
   '.css': 'text/css; charset=utf-8',
   '.mjs': 'text/javascript; charset=utf-8',
   '.woff2': 'font/woff2',
+  '.txt': 'text/plain; charset=utf-8',
 };
 
 function sameSecret(actual, expected) {
@@ -51,10 +52,16 @@ async function telegramBookingCallback(callback, env, ctx) {
 }
 
 async function telegramWebhook(request, env, ctx) {
+  if (env.TELEGRAM_MODE === 'polling' || env.TELEGRAM_MODE === 'off') return new Response(null, { status: 404 });
   if (request.method !== 'POST') return new Response(null, { status: 405, headers: { Allow: 'POST' } });
   const authorized = sameSecret(request.headers.get('X-Telegram-Bot-Api-Secret-Token'), env.TELEGRAM_WEBHOOK_SECRET);
   if (!authorized) return new Response(null, { status: 403 });
   const update = await request.json().catch(() => null);
+  return dispatchTelegramUpdate(update, env, ctx);
+}
+
+// Both transports share audit, deduplication, callbacks and permission checks.
+export async function dispatchTelegramUpdate(update, env, ctx) {
   const audit = await beginBotAudit(env,update);
   if(audit) env={...env,BOT_AUDIT:audit};
   let httpStatus=500;
@@ -99,6 +106,7 @@ async function telegramDispatch(update,env,ctx) {
 }
 
 export async function checkTelegramConnection(env, origin) {
+  if (env.TELEGRAM_MODE === 'polling' || env.TELEGRAM_MODE === 'off') return { status: env.TELEGRAM_MODE };
   if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_WEBHOOK_SECRET) return { status: 'missing_config' };
   try {
     const me = await callTelegramBotApi(env, 'getMe', {});
@@ -171,7 +179,9 @@ export function makeWorker(assets) {
         return new Response(null, { status: 405, headers: { Allow: 'GET, HEAD' } });
       }
       const dashboard = pathname === '/dashboard' || (pathname === '/' && searchParams.get('tgWebAppStartParam') === 'usage');
-      return serveAsset(dashboard ? '/dashboard.html' : pathname, assets, request.method);
+      const path = dashboard ? '/dashboard.html' : pathname;
+      if (typeof assets === 'function') return assets(path, request);
+      return serveAsset(path, assets, request.method);
     },
     scheduled(event, env, ctx) {
       ctx.waitUntil(sendReminders(env, event.scheduledTime));
