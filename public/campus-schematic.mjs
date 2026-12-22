@@ -1,4 +1,4 @@
-import { drawMapDetailTiles } from './map-hd.mjs';
+import { drawMapDetailTiles, mapImageUrl } from './map-hd.mjs';
 // Traced in the coordinate system of the campus references supplied by the user.
 // Court centers are shared by their drawings and their interactive markers.
 const width = 1280;
@@ -354,7 +354,7 @@ function loadGeneratedSchematic() {
     const photo = new Image();
     photo.onload = () => resolve(photo);
     photo.onerror = () => reject(new Error('Illustrated map unavailable'));
-    photo.src = new URL('./maps/letovo-schematic-flat.jpg', import.meta.url).href;
+    photo.src = mapImageUrl('letovo-schematic-flat.jpg');
   });
   return generatedSchematicPhoto;
 }

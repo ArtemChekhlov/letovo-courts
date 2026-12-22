@@ -8,7 +8,7 @@ import { mountBookingWeather } from './weather-ui.mjs';
 import { drawSatelliteCampus } from './campus-satellite.mjs';
 import { drawSchematicCampus } from './campus-schematic.mjs';
 import { MAP_CENTER, MAP_WORLD_SCALE, SATELLITE_HEIGHT, SATELLITE_WIDTH, pins, pinOffsets, overviewWidth } from './campus.mjs';
-import { demoBooking, demoPlayerProfile, demoRequest, demoWatch } from './demo.mjs';
+import { demoBooking, demoPlayerProfile, demoRequest, demoWatch, resetDemo } from './demo.mjs';
 import { ACHIEVEMENTS, BOOKING_EXTENSION_MINUTES, CLOSE_MINUTE, GAME_FORMATS, MAX_ACTIVE_BOOKINGS, MAX_VENUE_WATCHES, MINUTE_MS, OPEN_MINUTE, SKILL_LEVELS, SPORTS, TEAMS, TIME_ZONE, VENUES, bookingDurationLimit, bookingPreferences, findWatchWindow, gameFormatName, isDateKey, moveDate, skillLevelName, sportsSkills, timeAt, today } from './domain.mjs';
 import { mountGameSearch } from './search.mjs';
 import { drawProgressWheel } from './progress-wheel.mjs';
@@ -16,8 +16,10 @@ import { clampMapWidth, mountMapGestures, zoomAround } from './map-gestures.mjs'
 import { pendingNotifications } from './notifications.mjs';
 import { syncTelegramMapGestures } from './telegram-gestures.mjs';
 
-let telegram = window.Telegram?.WebApp;
-let { initData, isDemo, startParam } = telegramSession(telegram, location.hash, window.TelegramWebviewProxy);
+const offlineDemo = document.documentElement.hasAttribute('data-offline-demo');
+let telegram = offlineDemo ? undefined : window.Telegram?.WebApp;
+let { initData, isDemo, startParam } = offlineDemo ? telegramSession()
+  : telegramSession(telegram, location.hash, window.TelegramWebviewProxy);
 const venueIcons = Object.fromEntries(VENUES.map((place) => [place.id, place.icon]));
 const tabNames = ['map', 'mine', 'friends', 'notifications', 'profile', 'settings'];
 const $ = (id) => document.getElementById(id);
@@ -413,7 +415,7 @@ function renderMine() {
             : `<button class="danger" data-action="ask-leave-game" data-id="${esc(booking.id)}">Выйти из игры</button>`;
     const repeat = booking.relation === 'mine' ? `<button class="secondary" data-action="repeat-booking" data-id="${esc(booking.id)}">Повторить игру</button>` : '';
     const current = started && !ended ? '<span class="booking-current">Идёт сейчас</span>' : '';
-    const invite = !started && booking.visibility === 'open' ? `<button type="button" class="secondary" data-action="share-game" data-id="${esc(booking.id)}">Позвать друзей</button>` : '';
+    const invite = !offlineDemo && !started && booking.visibility === 'open' ? `<button type="button" class="secondary" data-action="share-game" data-id="${esc(booking.id)}">Позвать друзей</button>` : '';
     const details = !ended ? `<button type="button" class="secondary" data-action="open-game" data-id="${esc(booking.id)}">Подробнее</button>` : '';
     const move = !started && booking.relation === 'mine' ? `<button type="button" class="secondary" data-action="reschedule-game" data-id="${esc(booking.id)}">Перенести</button>` : '';
     const finished = booking.finishedAt ? `<small>Завершена раньше · планировали до ${minuteText(booking.originalEndMinute ?? booking.endMinute)}</small>` : '';
@@ -602,7 +604,10 @@ function renderSettings() {
     <div class="notification-modes" role="group" aria-labelledby="notification-mode-title">${notificationModes.map(([id, title, hint]) => `<button class="notification-mode" type="button" data-action="notification-mode" data-id="${id}" aria-pressed="${notificationMode === id}" ${unavailable && id !== 'none' ? 'disabled' : ''}><span class="notification-radio" aria-hidden="true"></span><span><strong>${title}</strong><small>${hint}</small></span></button>`).join('')}</div>
     <p class="hint">${deliveryHint}</p>
   </section>
-  ${isDemo ? '<a class="action telegram-launch" href="https://t.me/LetovoFitBot?startapp">Открыть в Telegram</a>' : ''}`;
+  ${isDemo ? `<section class="panel"><h2>Демоверсия</h2>
+    <p class="hint">Брони и изменения профиля остаются в этом браузере. Можно заново заполнить расписание примерами на ближайшие дни.</p>
+    <button class="secondary" data-action="ask-reset-demo">Начать заново</button></section>` : ''}
+  ${isDemo && !offlineDemo ? '<a class="action telegram-launch" href="https://t.me/LetovoFitBot?startapp">Открыть в Telegram</a>' : ''}`;
 }
 
 function preloadUsageDashboard() {
@@ -1419,7 +1424,8 @@ function submitBooking(form) {
     showDialogError('В это время у тебя уже есть другая игра.');
     return;
   }
-  void act('book', { venueId, startMinute, endMinute, maxParticipants, minParticipants, audience, visibility, gameFormat, skillLevel, ...(repeat ? { sourceBookingId: dialogState.sourceBookingId } : {}) }, 'Площадка забронирована', targetDate);
+  void act('book', { venueId, startMinute, endMinute, maxParticipants, minParticipants, audience, visibility, gameFormat, skillLevel,
+    ...(repeat ? { sourceBookingId: dialogState.sourceBookingId } : {}) }, isDemo ? 'Пробная бронь сохранена в демо' : 'Площадка забронирована', targetDate);
 }
 
 async function showNextGame(id, control) {
@@ -1526,7 +1532,7 @@ function showBooking(id) {
   }
   const title = own ? 'Твоя бронь' : booking.relation === 'friend' ? 'Бронь друга' : 'Открытая игра';
   const countLine = booking.maxParticipants == null ? '' : `<p class="dialog-p"><strong>${booking.participantCount} из ${booking.maxParticipants}</strong> участников${seatsLeft(booking) === 0 ? ' · мест нет' : ''}</p>`;
-  const sharing = startsLater && booking.visibility === 'open' ? `<button class="secondary" type="button" data-action="share-game" data-id="${esc(id)}">Позвать друзей</button>` : '';
+  const sharing = !offlineDemo && startsLater && booking.visibility === 'open' ? `<button class="secondary" type="button" data-action="share-game" data-id="${esc(id)}">Позвать друзей</button>` : '';
   const finished = booking.finishedAt ? `<p class="dialog-p">Закончили раньше. Изначально игра была до ${minuteText(booking.originalEndMinute ?? booking.endMinute)}.</p>` : '';
   openDialog(`${dialogHead(title)}<p class="dialog-p">${esc(venueFor(booking.venueId).name)} · ${dateLine(booking)}</p>
     ${booking.visibility === 'open' ? `<span class="game-audience">${audienceText(booking)}</span>` : ''}
@@ -1615,7 +1621,7 @@ async function act(action, data, success, requestedDate = date) {
     else {
       if (appDialog.open) appDialog.close();
       if (success) message(success);
-      if (action === 'book' && data.visibility === 'open') {
+      if (!offlineDemo && action === 'book' && data.visibility === 'open') {
         const created = state.mine.find((game) => game.relation === 'mine' && game.date === requestedDate
           && game.venueId === data.venueId && game.startMinute === data.startMinute && game.endMinute === data.endMinute);
         if (created) showShareGame(created.id);
@@ -1717,6 +1723,21 @@ document.addEventListener('click', (event) => {
     return;
   }
   switch (action) {
+    case 'ask-reset-demo':
+      if (isDemo && !pending) openDialog(`${dialogHead('Начать демо заново?')}
+        <p class="dialog-p">Пробные брони, друзья и профиль в этом браузере заменятся исходными примерами. Настоящие игры в Telegram сохранятся.</p>
+        <button class="danger" type="button" data-action="reset-demo">Сбросить демоданные</button>`);
+      break;
+    case 'reset-demo':
+      if (!isDemo || pending) return;
+      resetDemo();
+      appDialog.close();
+      date = moveDate(today(), 1);
+      setTab('map');
+      zoomMap(0);
+      void loadDay(true);
+      message('Деморасписание обновлено');
+      break;
     case 'reschedule-game': showRescheduleForm(id); break;
     case 'watch-venue': showWatchForm(dialogState?.watch); break;
     case 'alternative-watch': if (dialogState?.alternative) showBookingForm(undefined, dialogState.alternative); break;
@@ -1971,7 +1992,7 @@ for (const element of [mapViewport, document.querySelector('.top-bar'), $('next-
 window.addEventListener('resize', queueMapResize);
 window.visualViewport?.addEventListener('resize', queueMapResize);
 connectTelegram();
-if (!telegram) $('telegram-sdk').addEventListener('load', () => {
+if (!offlineDemo && !telegram) $('telegram-sdk').addEventListener('load', () => {
   telegram = window.Telegram?.WebApp;
   if (!telegram) return;
   const session = telegramSession(telegram, location.hash, window.TelegramWebviewProxy);

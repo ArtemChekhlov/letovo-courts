@@ -1,4 +1,4 @@
-import { drawMapDetailTiles } from './map-hd.mjs';
+import { drawMapDetailTiles, mapImageUrl } from './map-hd.mjs';
 // Enhanced imagery is a generative restoration of the user-provided photographs.
 // The exact-photo fallback below limits generated repairs to forest and marker gaps.
 export const PHOTO_REGISTRATION = Object.freeze({
@@ -15,7 +15,7 @@ function loadMapPhoto(name) {
     const photo = new Image();
     photo.onload = () => resolve(photo);
     photo.onerror = () => reject(new Error('Map photograph unavailable'));
-    photo.src = new URL(`./maps/${name}`, import.meta.url).href;
+    photo.src = mapImageUrl(name);
   });
 }
 

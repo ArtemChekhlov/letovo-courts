@@ -682,6 +682,10 @@ function mutate(db, date, action, data, now) {
   }
 }
 
+export function resetDemo() {
+  saveDemo(seedDemo(today()));
+}
+
 export function demoRequest({ date, action, data = {} } = {}) {
   const now = Date.now();
   const currentDate = today(now);

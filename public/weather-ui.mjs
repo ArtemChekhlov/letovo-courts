@@ -39,6 +39,10 @@ export function weatherPreviewMarkup(result) {
 export function mountBookingWeather(form, {date} = {}) {
   const box = form?.querySelector('[data-booking-weather]');
   if (!box) return null;
+  if (box.ownerDocument?.documentElement.hasAttribute('data-offline-demo')) {
+    box.textContent = 'В демо без интернета прогноз погоды отключён.';
+    return null;
+  }
   let sequence = 0, timer;
   const minute = value => /^\d{2}:\d{2}$/.test(value ?? '') ? Number(value.slice(0,2))*60+Number(value.slice(3)) : NaN;
   const read = () => ({date:form.elements.namedItem('date')?.value ?? date,

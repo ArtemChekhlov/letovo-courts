@@ -6,10 +6,17 @@ export const MAP_HD_REGISTRATION = {
 };
 const tileCache=new Map();
 const quadrants=['nw','ne','sw','se'];
+export function mapImageUrl(file) {
+  if (globalThis.document?.documentElement?.hasAttribute('data-offline-demo')) {
+    // A standalone demo carries the HD tiles and both base maps in the file.
+    return document.getElementById('asset-' + file).textContent;
+  }
+  return new URL('./maps/' + file, import.meta.url).href;
+}
 function loadTiles(style){
   if(!tileCache.has(style))tileCache.set(style,Promise.all(quadrants.map(q=>new Promise((resolve,reject)=>{
     const image=new Image();image.onload=()=>resolve(image);image.onerror=()=>reject(new Error('HD tile unavailable'));
-    image.src=new URL(`./maps/letovo-${style}-hd-${q}.jpg`,import.meta.url).href;
+    image.src=mapImageUrl(`letovo-${style}-hd-${q}.jpg`);
   }))));
   return tileCache.get(style);
 }
